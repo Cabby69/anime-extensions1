@@ -170,14 +170,9 @@ jobs:
           cache-read-only: ${{ matrix.chunk.number > 1 }}
 
       - name: Prepare signing key
-        env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
         run: |
           printf '%s' "$SIGNING_KEY" | base64 -d > signingkey.jks
           chmod 600 signingkey.jks
-          sha256sum signingkey.jks
-          keytool -list -keystore signingkey.jks -storepass "$KEY_STORE_PASSWORD"
       - name: Build extensions (${{ matrix.chunk.number }})
         env:
           MODULES: ${{ join(matrix.chunk.modules, ' ') }}
