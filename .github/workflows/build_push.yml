@@ -6,7 +6,7 @@ on:
       - master
     paths:
       - '**'
-      - '!**.md'
+      - '!**/*.md'
       - '!.github/**'
       - '.github/scripts/**'
       - '.github/workflows/build_push.yml'
@@ -170,14 +170,10 @@ jobs:
           cache-read-only: ${{ matrix.chunk.number > 1 }}
 
       - name: Prepare signing key
-        env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
         run: |
-          printf '%s' "$SIGNING_KEY" | base64 -d > signingkey.jks
+          printf '%s' "${{ secrets.SIGNING_KEY }}" | base64 -d > signingkey.jks
           chmod 600 signingkey.jks
-          sha256sum signingkey.jks
-          keytool -list -keystore signingkey.jks -storepass "$KEY_STORE_PASSWORD"
+
       - name: Build extensions (${{ matrix.chunk.number }})
         env:
           MODULES: ${{ join(matrix.chunk.modules, ' ') }}
@@ -195,7 +191,6 @@ jobs:
 
       - name: Upload APKs (${{ matrix.chunk.number }})
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.repository == 'yuzono/anime-extensions'
         with:
           name: "individual-apks-${{ matrix.chunk.number }}"
           path: |
@@ -213,7 +208,6 @@ jobs:
       !cancelled()
       && needs.prepare.result == 'success'
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
-      && github.repository == 'yuzono/anime-extensions'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -222,9 +216,9 @@ jobs:
         background: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: yuzono/aniyomi-repo
+          repository: Cabby69/aniyomi-repo
           token: ${{ secrets.BOT_PAT }}
-          ref: repo
+          ref: main
           path: repo
           fetch-depth: 0
           persist-credentials: true
@@ -260,5 +254,3 @@ jobs:
         with:
           message: "${{ needs.prepare.outputs.latestCommitMessage }}"
           cwd: "./repo"
-          # committer_name: github-actions[bot]
-          # committer_email: github-actions[bot]@users.noreply.github.com
