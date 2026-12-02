@@ -276,26 +276,40 @@ class PornHD3X(
     }
 
     private fun extractEntriesFromElement(element: JsonElement): List<PlaylistEntry> = when (element) {
-        is JsonArray -> element.mapNotNull { parseEntryElement(it) }
+        is JsonArray -> element.flatMap { parseEntryList(it) }
         is JsonObject -> {
             val playlistElement = element["playlist"] ?: element["sources"] ?: element["data"]
             when (playlistElement) {
-                is JsonArray -> playlistElement.mapNotNull { parseEntryElement(it) }
-                is JsonObject -> listOfNotNull(parseEntryElement(playlistElement))
-                else -> listOfNotNull(parseEntryElement(element))
+                is JsonArray -> playlistElement.flatMap { parseEntryList(it) }
+                is JsonObject -> parseEntryList(playlistElement)
+                else -> parseEntryList(element)
             }
         }
         else -> emptyList()
     }
 
-    private fun parseEntryElement(item: JsonElement): PlaylistEntry? {
+    private fun parseEntryList(item: JsonElement): List<PlaylistEntry> {
+        if (item !is JsonObject) return emptyList()
+
+        val sourcesArray = item["sources"] as? JsonArray
+        if (sourcesArray != null && sourcesArray.isNotEmpty()) {
+            val parsedSources = sourcesArray.mapNotNull { parseSingleSource(it) }
+            if (parsedSources.isNotEmpty()) return parsedSources
+        }
+
+        return listOfNotNull(parseSingleSource(item))
+    }
+
+    private fun parseSingleSource(item: JsonElement): PlaylistEntry? {
         if (item !is JsonObject) return null
-        val file = item["file"]?.jsonPrimitive?.contentOrNull
+        val rawFile = item["file"]?.jsonPrimitive?.contentOrNull
             ?: item["url"]?.jsonPrimitive?.contentOrNull
             ?: item["src"]?.jsonPrimitive?.contentOrNull
+        if (rawFile.isNullOrBlank()) return null
+
         val label = item["label"]?.jsonPrimitive?.contentOrNull
             ?: item["quality"]?.jsonPrimitive?.contentOrNull
-        return if (file.isNullOrBlank()) null else PlaylistEntry(file = file, label = label)
+        return PlaylistEntry(file = resolveUrl(rawFile), label = label)
     }
 
     private fun buildCookieHeaderValue(episodeId: String, token: String): String {
