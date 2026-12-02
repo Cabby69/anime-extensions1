@@ -255,7 +255,12 @@ class PornHD3X(
     }
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
-        val streamUrl = resolveUrl(hoster.hosterUrl)
+        val rawUrl = hoster.hosterUrl.trim()
+        val streamUrl = resolveUrl(rawUrl)
+        if (!streamUrl.startsWith("https://") && !streamUrl.startsWith("http://")) {
+            return emptyList()
+        }
+
         val requiresNoReferrer = noReferrerHosts.any { streamUrl.contains(it, ignoreCase = true) }
 
         val videoHeaders = Headers.Builder().apply {
@@ -278,11 +283,21 @@ class PornHD3X(
 
     // --- Utility ---
 
-    private fun resolveUrl(raw: String): String = when {
-        raw.startsWith("https://") || raw.startsWith("http://") -> raw
-        raw.startsWith("//") -> "https:$raw"
-        raw.startsWith("/") -> "$baseUrl$raw"
-        else -> "$baseUrl/$raw"
+    private fun resolveUrl(raw: String): String {
+        val cleaned = raw.trim()
+        val embeddedHttpIndex = cleaned.indexOf("http", startIndex = 1, ignoreCase = true)
+        val normalized = if (embeddedHttpIndex != -1 && !cleaned.startsWith("http", ignoreCase = true)) {
+            cleaned.substring(embeddedHttpIndex)
+        } else {
+            cleaned
+        }
+
+        return when {
+            normalized.startsWith("https://") || normalized.startsWith("http://") -> normalized
+            normalized.startsWith("//") -> "https:$normalized"
+            normalized.startsWith("/") -> "$baseUrl$normalized"
+            else -> "$baseUrl/$normalized"
+        }
     }
 
     private fun String.encodeUrlPath(): String = java.net.URLEncoder.encode(this, "UTF-8").replace("+", "%20")
