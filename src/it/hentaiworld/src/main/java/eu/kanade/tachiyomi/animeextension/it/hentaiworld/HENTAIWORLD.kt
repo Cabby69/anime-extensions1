@@ -58,7 +58,6 @@ class HENTAIWORLD(
     // Latest
 
     override fun latestUpdatesRequest(page: Int): Request = GET("$baseUrl/latest-episodes", headers)
-	// override fun latestUpdatesRequest(page: Int): Request = GET("$baseUrl/latest-episodes", headers)
 
     override fun latestUpdatesParse(response: Response): AnimesPage {
         val document = response.asJsoup()
