@@ -132,7 +132,7 @@ class PornHD3X(
     }
 
     override fun seasonListParse(response: Response): List<SAnime> = emptyList()
-	
+
     override fun episodeListParse(response: Response): List<SEpisode> {
         val html = response.body.string()
         val doc = Jsoup.parse(html, baseUrl)
