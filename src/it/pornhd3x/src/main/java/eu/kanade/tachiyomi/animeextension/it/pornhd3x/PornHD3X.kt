@@ -49,8 +49,7 @@ class PornHD3X : ParsedAnimeHttpSource() {
         thumbnail_url = thumb?.trim()
     }
 
-    override fun popularAnimeNextPageSelector(): String =
-        ".pagination a.next, .pagination a:contains(Next), .pagination a:contains(Last)"
+    override fun popularAnimeNextPageSelector(): String = ".pagination a.next, .pagination a:contains(Next), .pagination a:contains(Last)"
 
     override fun latestUpdatesRequest(page: Int): Request = popularAnimeRequest(page)
     override fun latestUpdatesSelector(): String = popularAnimeSelector()
@@ -134,8 +133,8 @@ class PornHD3X : ParsedAnimeHttpSource() {
                 url = streamUrl,
                 quality = "HLS",
                 videoUrl = streamUrl,
-                headers = streamHeaders
-            )
+                headers = streamHeaders,
+            ),
         )
     }
 }
