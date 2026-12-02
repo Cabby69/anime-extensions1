@@ -58,9 +58,13 @@ class HENTAIWORLD(
     // Latest
 
     override fun latestUpdatesRequest(page: Int): Request = GET("$baseUrl/latest-episodes", headers)
-
+	
     override fun latestUpdatesParse(response: Response): AnimesPage {
         val document = response.asJsoup()
+		android.util.Log.d(
+        "HW_LATEST",
+        "code=${response.code} url=${document.location()} epCards=${document.select("a.card-ep").size} watchLinks=${document.select("a[href*=/watch/]").size}"
+    )
         val elements = document.select("section.day-group a.card.card-ep, a.card-ep, a[href*='/watch/']")
 
         val items = elements.mapNotNull { element ->
