@@ -348,7 +348,11 @@ class PornHD3X(
     // --- Utility ---
 
     private fun resolveUrl(raw: String): String {
-        val cleaned = raw.trim()
+        var cleaned = raw.trim()
+        val malformedIdx = cleaned.indexOf("tvhttps", ignoreCase = true)
+        if (malformedIdx != -1) {
+            cleaned = cleaned.substring(malformedIdx + 2) // parte da "https..."
+        }
         val httpMatch = Regex("""https?://\S+""", RegexOption.IGNORE_CASE).find(cleaned)
         val normalized = httpMatch?.value ?: cleaned
 
