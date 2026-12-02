@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
+import eu.kanade.tachiyomi.annotations.Source
 import eu.kanade.tachiyomi.animeserver.models.Hoster
 import eu.kanade.tachiyomi.animeserver.models.Video
 import eu.kanade.tachiyomi.network.GET
@@ -13,6 +14,7 @@ import okhttp3.Response
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
+@Source
 class PornHD3X : ParsedAnimeHttpSource() {
 
     override val name = "PornHD3X"
