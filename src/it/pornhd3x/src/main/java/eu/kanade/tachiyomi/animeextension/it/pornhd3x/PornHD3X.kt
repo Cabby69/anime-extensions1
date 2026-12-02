@@ -29,7 +29,6 @@ class PornHD3X(
 
     override val name = "PornHD3X"
     override val baseUrl = "https://www9.pornhd3x.tv"
-    override val lang = "all"
     override val supportsLatest = true
 
     private val json = Json {
@@ -132,6 +131,8 @@ class PornHD3X(
         }
     }
 
+    override fun seasonListParse(response: Response): List<SAnime> = emptyList()
+	
     override fun episodeListParse(response: Response): List<SEpisode> {
         val html = response.body.string()
         val doc = Jsoup.parse(html, baseUrl)
@@ -172,8 +173,8 @@ class PornHD3X(
 
     // --- Hoster & Playlist ---
 
-    override suspend fun getHosterList(episode: SEpisode): List<Hoster> {
-        val fragment = episode.url.substringAfter('#', "")
+    override fun hosterListParse(response: Response): List<Hoster> {
+        val fragment = response.request.url.fragment.orEmpty()
         val params = fragment.split('&')
             .mapNotNull { part ->
                 val idx = part.indexOf('=')
