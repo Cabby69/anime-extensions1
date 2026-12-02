@@ -45,13 +45,21 @@ class PornHD3X(
     }
 
     // Sostituire con le stringhe decodificate da KqSa.K0().b("FIT6NL")
-    private object ObfuscatedConfig {
-        const val PATH_PREFIX = "TODO_KQSA_L0_32" // es. "/ajax/..." con slash iniziale o finale adeguato
-        const val PATH_SUFFIX = "TODO_KQSA_L0_240" // segmento intermedio dopo episodeId e prima dell'hash MD5
-        const val COOKIE_TEMPLATE = "TODO_KQSA_P0_60" // usato in substring(13,37) + epId + substring(40,64)
-        const val MD5_SALT = "98126avrbi6m49vd7shxkn985"
-        const val LEGACY_EMBED_PATH = "TODO_KQSA_L0_25" // usato in cj0evqh1jz5m98al per server 12..15
+    object ObfuscatedConfig {
+        const val LEGACY_EMBED_PATH = "ajax/load_embed/"
+        const val PATH_PREFIX = "ajax/get_sources/"
+        const val PATH_SUFFIX = "/"
+        const val COOKIE_VALUE =
+            "n1sqcua67bcq9826avrbi6m49vd7shxkn985mhodk06twz87wwxtp3dqiicks2dfyud213k6ygiomq01s94e4tr9v0k887bkyud213k6ygiomq01s94e4tr9v0k887bkqocxzw39esdyfhvtkpzq9n4e7at4kc6k8sxom08bl4dukp16h09oplu7zov4m5f8"
     }
+
+    // private object ObfuscatedConfig {
+    //     const val PATH_PREFIX = "TODO_KQSA_L0_32" // es. "/ajax/..." con slash iniziale o finale adeguato
+    //     const val PATH_SUFFIX = "TODO_KQSA_L0_240" // segmento intermedio dopo episodeId e prima dell'hash MD5
+    //     const val COOKIE_TEMPLATE = "TODO_KQSA_P0_60" // usato in substring(13,37) + epId + substring(40,64)
+    //     const val MD5_SALT = "98126avrbi6m49vd7shxkn985"
+    //     const val LEGACY_EMBED_PATH = "TODO_KQSA_L0_25" // usato in cj0evqh1jz5m98al per server 12..15
+    // }
 
     private val noReferrerHosts = setOf(
         "underpetticoated.m3u8",
