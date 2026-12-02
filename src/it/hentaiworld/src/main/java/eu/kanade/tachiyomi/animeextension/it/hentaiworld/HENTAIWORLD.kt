@@ -49,19 +49,15 @@ class HENTAIWORLD(
 
     // Popular Anime - Same Format as Search
 
-    override fun popularAnimeRequest(page: Int): Request =
-        GET("$baseUrl/archive?page=$page", headers)
+    override fun popularAnimeRequest(page: Int): Request = GET("$baseUrl/archive?page=$page", headers)
 
-    override fun popularAnimeParse(response: Response): AnimesPage =
-        searchAnimeParse(response)
+    override fun popularAnimeParse(response: Response): AnimesPage = searchAnimeParse(response)
 
     // Latest - Same format as search
 
-    override fun latestUpdatesRequest(page: Int): Request =
-        GET("$baseUrl/archive?page=$page", headers)
+    override fun latestUpdatesRequest(page: Int): Request = GET("$baseUrl/archive?page=$page", headers)
 
-    override fun latestUpdatesParse(response: Response): AnimesPage =
-        searchAnimeParse(response)
+    override fun latestUpdatesParse(response: Response): AnimesPage = searchAnimeParse(response)
 
     // Search
 
@@ -137,13 +133,11 @@ class HENTAIWORLD(
         }.reversed()
     }
 
-    private fun getNumberFromEpsString(epsStr: String): String =
-        Regex("""(\d+(?:\.\d+)?)""").find(epsStr)?.groupValues?.get(1).orEmpty()
+    private fun getNumberFromEpsString(epsStr: String): String = Regex("""(\d+(?:\.\d+)?)""").find(epsStr)?.groupValues?.get(1).orEmpty()
 
     // Video urls
 
-    override fun hosterListRequest(episode: SEpisode): Request =
-        GET(baseUrl + episode.url, headers)
+    override fun hosterListRequest(episode: SEpisode): Request = GET(baseUrl + episode.url, headers)
 
     override fun hosterListParse(response: Response): List<Hoster> {
         val document = response.asJsoup()
@@ -240,8 +234,7 @@ class HENTAIWORLD(
         return sortedByDescending { it.hosterName.contains(server, ignoreCase = true) }
     }
 
-    override fun seasonListParse(response: Response): List<SAnime> =
-        throw UnsupportedOperationException()
+    override fun seasonListParse(response: Response): List<SAnime> = throw UnsupportedOperationException()
 
     override fun List<Video>.sortVideos(): List<Video> {
         val quality = preferences.getString("preferred_quality", "1080")!!
