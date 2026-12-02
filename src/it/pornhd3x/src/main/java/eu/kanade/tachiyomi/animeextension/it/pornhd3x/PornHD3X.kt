@@ -197,13 +197,19 @@ class PornHD3X(
 
         val episodeId = params["ep"].orEmpty()
         val serverId = params["sv"].orEmpty().ifEmpty { "8" }
-        if (episodeId.isEmpty()) return emptyList()
+        if (episodeId.isEmpty()) {
+            return listOf(Hoster("$baseUrl/", "ERR ep vuoto [${response.request.url}]"))
+        }
 
         return if (serverId in setOf("12", "13", "14", "15")) {
-            val embedUrl = resolveLegacyServerUrl(episodeId) ?: return emptyList()
+            val embedUrl = resolveLegacyServerUrl(episodeId)
+                ?: return listOf(Hoster("$baseUrl/", "ERR legacy vuoto [$episodeId]"))
             listOf(Hoster(embedUrl, "Server $serverId"))
         } else {
-            val playlistItems = fetchPlaylist(episodeId)
+            val (playlistItems, debugInfo) = fetchPlaylistWithDebug(episodeId)
+            if (playlistItems.isEmpty()) {
+                return listOf(Hoster("$baseUrl/", "ERR playlist vuota [$debugInfo]"))
+            }
             playlistItems.mapIndexedNotNull { idx, item ->
                 val rawVideoUrl = item.file?.trim().orEmpty()
                 if (rawVideoUrl.isEmpty()) {
@@ -211,7 +217,7 @@ class PornHD3X(
                 } else {
                     val videoUrl = resolveUrl(rawVideoUrl)
                     val label = item.label?.trim()?.ifEmpty { null } ?: "Stream ${idx + 1}"
-                    Hoster(videoUrl, "Server $serverId - $label")
+                    Hoster(videoUrl, "Server $serverId - $label [$videoUrl]")
                 }
             }
         }
@@ -225,7 +231,7 @@ class PornHD3X(
         return if (!iframeSrc.isNullOrEmpty()) resolveUrl(iframeSrc) else body.trim().takeIf { it.startsWith("http") }
     }
 
-    private fun fetchPlaylist(episodeId: String): List<PlaylistEntry> {
+    private fun fetchPlaylistWithDebug(episodeId: String): Pair<List<PlaylistEntry>, String> {
         val randomToken = randomBase36Token(6)
         val md5Hash = md5Hex("$episodeId$randomToken${ObfuscatedConfig.MD5_SALT}")
         val count = 1
@@ -259,8 +265,16 @@ class PornHD3X(
             }
         }.build()
 
-        val responseBody = client.newCall(GET(endpointUrl, reqHeaders)).execute().body.string()
-        return parsePlaylistResponse(responseBody)
+        return try {
+            val response = client.newCall(GET(endpointUrl, reqHeaders)).execute()
+            val code = response.code
+            val responseBody = response.body.string()
+            val parsed = parsePlaylistResponse(responseBody)
+            val snippet = responseBody.replace("\n", " ").take(120)
+            parsed to "HTTP=$code url=$endpointUrl body=$snippet"
+        } catch (e: Exception) {
+            emptyList<PlaylistEntry>() to "EX=${e.javaClass.simpleName}:${e.message} url=$endpointUrl"
+        }
     }
 
     private fun parsePlaylistResponse(responseBody: String): List<PlaylistEntry> {
@@ -338,7 +352,7 @@ class PornHD3X(
         return listOf(
             Video(
                 url = streamUrl,
-                quality = hoster.hosterName,
+                quality = "${hoster.hosterName} | $streamUrl",
                 videoUrl = streamUrl,
                 headers = videoHeaders,
             ),
@@ -348,13 +362,9 @@ class PornHD3X(
     // --- Utility ---
 
     private fun resolveUrl(raw: String): String {
-        var cleaned = raw.trim()
-        val malformedIdx = cleaned.indexOf("tvhttps", ignoreCase = true)
-        if (malformedIdx != -1) {
-            cleaned = cleaned.substring(malformedIdx + 2) // parte da "https..."
-        }
-        val httpMatch = Regex("""https?://\S+""", RegexOption.IGNORE_CASE).find(cleaned)
-        val normalized = httpMatch?.value ?: cleaned
+        val trimmed = raw.trim()
+        val embeddedHttp = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE).find(trimmed)
+        val normalized = embeddedHttp?.value ?: trimmed
 
         return when {
             normalized.startsWith("https://", ignoreCase = true) ||
@@ -380,12 +390,6 @@ class PornHD3X(
         val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
     }
-
-    @Serializable
-    private data class PlaylistResponse(
-        @SerialName("playlist")
-        val playlist: List<PlaylistEntry> = emptyList(),
-    )
 
     @Serializable
     private data class PlaylistEntry(
