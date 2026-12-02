@@ -35,9 +35,9 @@ class PornHD3X : AnimeHttpSource() {
 
     // Sostituire con le stringhe decodificate da KqSa.K0().b("FIT6NL")
     private object ObfuscatedConfig {
-        const val PATH_PREFIX = "TODO_KQSA_L0_32"       // es. "/ajax/..." con slash iniziale o finale adeguato
-        const val PATH_SUFFIX = "TODO_KQSA_L0_240"      // segmento intermedio dopo episodeId e prima dell'hash MD5
-        const val COOKIE_TEMPLATE = "TODO_KQSA_P0_60"   // usato in substring(13,37) + epId + substring(40,64)
+        const val PATH_PREFIX = "TODO_KQSA_L0_32" // es. "/ajax/..." con slash iniziale o finale adeguato
+        const val PATH_SUFFIX = "TODO_KQSA_L0_240" // segmento intermedio dopo episodeId e prima dell'hash MD5
+        const val COOKIE_TEMPLATE = "TODO_KQSA_P0_60" // usato in substring(13,37) + epId + substring(40,64)
         const val MD5_SALT = "98126avrbi6m49vd7shxkn985"
         const val LEGACY_EMBED_PATH = "TODO_KQSA_L0_25" // usato in cj0evqh1jz5m98al per server 12..15
     }
@@ -54,17 +54,13 @@ class PornHD3X : AnimeHttpSource() {
 
     // --- Catalogo & Ricerca ---
 
-    override fun popularAnimeRequest(page: Int): Request =
-        GET(catalogUrl(page), headers)
+    override fun popularAnimeRequest(page: Int): Request = GET(catalogUrl(page), headers)
 
-    override fun popularAnimeParse(response: Response): AnimesPage =
-        parseCatalogPage(response)
+    override fun popularAnimeParse(response: Response): AnimesPage = parseCatalogPage(response)
 
-    override fun latestUpdatesRequest(page: Int): Request =
-        GET(catalogUrl(page), headers)
+    override fun latestUpdatesRequest(page: Int): Request = GET(catalogUrl(page), headers)
 
-    override fun latestUpdatesParse(response: Response): AnimesPage =
-        parseCatalogPage(response)
+    override fun latestUpdatesParse(response: Response): AnimesPage = parseCatalogPage(response)
 
     override fun searchAnimeRequest(page: Int, query: String, filters: AnimeFilterList): Request {
         val cleanQuery = query.trim().replace(Regex("[`~!@#$%^&*()_|=?;:'\",.<>\\{\\}\\[\\]\\\\/]"), " ")
@@ -74,11 +70,9 @@ class PornHD3X : AnimeHttpSource() {
         return GET(url, headers)
     }
 
-    override fun searchAnimeParse(response: Response): AnimesPage =
-        parseCatalogPage(response)
+    override fun searchAnimeParse(response: Response): AnimesPage = parseCatalogPage(response)
 
-    private fun catalogUrl(page: Int): String =
-        if (page <= 1) "$baseUrl/" else "$baseUrl/page/$page"
+    private fun catalogUrl(page: Int): String = if (page <= 1) "$baseUrl/" else "$baseUrl/page/$page"
 
     private fun parseCatalogPage(response: Response): AnimesPage {
         val doc = Jsoup.parse(response.body.string(), baseUrl)
@@ -192,8 +186,9 @@ class PornHD3X : AnimeHttpSource() {
             val playlistItems = fetchPlaylist(episodeId)
             playlistItems.mapIndexedNotNull { idx, item ->
                 val videoUrl = item.file?.trim().orEmpty()
-                if (videoUrl.isEmpty()) null
-                else {
+                if (videoUrl.isEmpty()) {
+                    null
+                } else {
                     val label = item.label?.trim()?.ifEmpty { null } ?: "Stream ${idx + 1}"
                     Hoster(videoUrl, "Server $serverId - $label")
                 }
@@ -278,8 +273,7 @@ class PornHD3X : AnimeHttpSource() {
         else -> "$baseUrl/$raw"
     }
 
-    private fun String.encodeUrlPath(): String =
-        java.net.URLEncoder.encode(this, "UTF-8").replace("+", "%20")
+    private fun String.encodeUrlPath(): String = java.net.URLEncoder.encode(this, "UTF-8").replace("+", "%20")
 
     private fun randomBase36Token(length: Int): String {
         val chars = "0123456789abcdefghijklmnopqrstuvwxyz"
