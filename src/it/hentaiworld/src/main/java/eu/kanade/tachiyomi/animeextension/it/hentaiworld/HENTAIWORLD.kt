@@ -59,7 +59,23 @@ class HENTAIWORLD(
 
     override fun latestUpdatesRequest(page: Int): Request = GET("$baseUrl/archive?page=$page", headers)
 
-    override fun latestUpdatesParse(response: Response): AnimesPage = searchAnimeParse(response)
+    override fun latestUpdatesParse(response: Response): AnimesPage {
+        val document = response.asJsoup()
+        val items = document.select("section.day-group a.card.card-ep").map { element ->
+            val anime = SAnime.create()
+            val rawHref = element.absUrl("href")
+            val seriesUrl = rawHref
+                .replace(Regex("""/watch/(.+?)-episode-\d+/?$"""), "/anime/$1")
+            anime.setUrlWithoutDomain(seriesUrl)
+
+            val img = element.selectFirst("div.card-cover img")
+            anime.title = element.selectFirst("div.card-body h3.card-title")?.text()?.trim()
+                ?: img?.attr("alt")?.substringBefore(" - Episodio")?.trim().orEmpty()
+            anime.thumbnail_url = img?.attr("abs:src")?.ifBlank { img.attr("abs:data-src") }
+            anime
+        }
+        return AnimesPage(items, false)
+    }
 
     // Search
 
