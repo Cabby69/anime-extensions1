@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.network.GET
+import keiyoushi.annotation.Source
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -20,6 +21,7 @@ import org.jsoup.nodes.Element
 import java.security.MessageDigest
 import kotlin.random.Random
 
+@Source
 class PornHD3X : AnimeHttpSource() {
 
     override val name = "PornHD3X"
