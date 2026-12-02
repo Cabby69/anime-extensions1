@@ -12,6 +12,11 @@ import keiyoushi.annotation.Source
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -50,7 +55,7 @@ class PornHD3X(
         const val PATH_SUFFIX = "/"
         const val COOKIE_TEMPLATE =
             "n1sqcua67bcq9826avrbi6m49vd7shxkn985mhodk06twz87wwxtp3dqiicks2dfyud213k6ygiomq01s94e4tr9v0k887bkyud213k6ygiomq01s94e4tr9v0k887bkqocxzw39esdyfhvtkpzq9n4e7at4kc6k8sxom08bl4dukp16h09oplu7zov4m5f8"
-        const val MD5_SALT = ""
+        const val MD5_SALT = "98126avrbi6m49vd7shxkn985"
     }
 
     private val noReferrerHosts = setOf(
@@ -145,9 +150,11 @@ class PornHD3X(
 
         val serverButtons = doc.select("#list-eps .le-server a.btn-eps")
         if (serverButtons.isEmpty()) {
-            val fallbackId = doc.selectFirst("input#uuid, input[episode-id]")?.attr("value")
-                ?.ifEmpty { doc.selectFirst("[episode-id]")?.attr("episode-id") }
-                .orEmpty()
+            val fallbackId = doc.selectFirst("input#uuid, input[episode-id], [episode-id]")?.let { el ->
+                el.attr("episode-id").trim()
+                    .ifEmpty { el.attr("data-id").trim() }
+                    .ifEmpty { el.attr("value").trim() }
+            }.orEmpty()
             return listOf(
                 SEpisode.create().apply {
                     name = "Video"
@@ -162,7 +169,9 @@ class PornHD3X(
                 .ifEmpty { btn.parents().firstOrNull { it.id().startsWith("server-") }?.id()?.removePrefix("server-").orEmpty() }
                 .ifEmpty { "8" }
             val episodeId = btn.attr("episode-id").trim()
-                .ifEmpty { doc.selectFirst("input#uuid")?.attr("value").orEmpty() }
+                .ifEmpty { btn.attr("data-id").trim() }
+                .ifEmpty { btn.attr("data-episode").trim() }
+                .ifEmpty { doc.selectFirst("input#uuid")?.attr("value")?.trim().orEmpty() }
             val qualityLabel = btn.text().trim().ifEmpty { btn.attr("title").trim() }.ifEmpty { "HD" }
             val serverTitle = btn.parents().firstOrNull { it.hasClass("le-server") }
                 ?.selectFirst(".les-title strong")?.text()?.trim()
@@ -171,7 +180,6 @@ class PornHD3X(
             SEpisode.create().apply {
                 name = if (serverTitle.isNotEmpty()) "$serverTitle ($qualityLabel)" else "Server $serverId ($qualityLabel)"
                 episode_number = (index + 1).toFloat()
-                // Codifica episodeId e serverId nell'URL così hosterListParse può usarli direttamente
                 url = "${response.request.url}#ep=$episodeId&sv=$serverId"
             }
         }
@@ -235,16 +243,58 @@ class PornHD3X(
             append(isMobile)
         }
 
+        val existingCookies = client.cookieJar.loadForRequest(endpointUrl.toHttpUrl())
+            .joinToString("; ") { "${it.name}=${it.value}" }
+        val generatedCookie = buildCookieHeaderValue(episodeId, randomToken)
+        val combinedCookie = listOfNotNull(
+            existingCookies.takeIf { it.isNotBlank() },
+            generatedCookie.takeIf { it.isNotBlank() },
+        ).joinToString("; ")
+
         val reqHeaders = headers.newBuilder().apply {
-            val cookieValue = buildCookieHeaderValue(episodeId, randomToken)
-            if (cookieValue.isNotEmpty()) {
-                add("Cookie", cookieValue)
+            if (combinedCookie.isNotEmpty()) {
+                removeAll("Cookie")
+                add("Cookie", combinedCookie)
             }
         }.build()
 
         val responseBody = client.newCall(GET(endpointUrl, reqHeaders)).execute().body.string()
-        val parsed = json.decodeFromString<PlaylistResponse>(responseBody)
-        return parsed.playlist
+        return parsePlaylistResponse(responseBody)
+    }
+
+    private fun parsePlaylistResponse(responseBody: String): List<PlaylistEntry> {
+        val trimmed = responseBody.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        return runCatching {
+            val element = json.parseToJsonElement(trimmed)
+            extractEntriesFromElement(element)
+        }.getOrElse {
+            emptyList()
+        }
+    }
+
+    private fun extractEntriesFromElement(element: JsonElement): List<PlaylistEntry> = when (element) {
+        is JsonArray -> element.mapNotNull { parseEntryElement(it) }
+        is JsonObject -> {
+            val playlistElement = element["playlist"] ?: element["sources"] ?: element["data"]
+            when (playlistElement) {
+                is JsonArray -> playlistElement.mapNotNull { parseEntryElement(it) }
+                is JsonObject -> listOfNotNull(parseEntryElement(playlistElement))
+                else -> listOfNotNull(parseEntryElement(element))
+            }
+        }
+        else -> emptyList()
+    }
+
+    private fun parseEntryElement(item: JsonElement): PlaylistEntry? {
+        if (item !is JsonObject) return null
+        val file = item["file"]?.jsonPrimitive?.contentOrNull
+            ?: item["url"]?.jsonPrimitive?.contentOrNull
+            ?: item["src"]?.jsonPrimitive?.contentOrNull
+        val label = item["label"]?.jsonPrimitive?.contentOrNull
+            ?: item["quality"]?.jsonPrimitive?.contentOrNull
+        return if (file.isNullOrBlank()) null else PlaylistEntry(file = file, label = label)
     }
 
     private fun buildCookieHeaderValue(episodeId: String, token: String): String {
@@ -268,7 +318,6 @@ class PornHD3X(
             if (!requiresNoReferrer) {
                 add("Referer", "$baseUrl/")
             }
-            // Se requiresNoReferrer è true, omettiamo intenzionalmente Referer
         }.build()
 
         return listOf(
