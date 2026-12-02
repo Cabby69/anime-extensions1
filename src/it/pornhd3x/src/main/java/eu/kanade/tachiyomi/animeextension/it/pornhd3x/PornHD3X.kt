@@ -205,10 +205,11 @@ class PornHD3X(
         } else {
             val playlistItems = fetchPlaylist(episodeId)
             playlistItems.mapIndexedNotNull { idx, item ->
-                val videoUrl = item.file?.trim().orEmpty()
-                if (videoUrl.isEmpty()) {
+                val rawVideoUrl = item.file?.trim().orEmpty()
+                if (rawVideoUrl.isEmpty()) {
                     null
                 } else {
+                    val videoUrl = resolveUrl(rawVideoUrl)
                     val label = item.label?.trim()?.ifEmpty { null } ?: "Stream ${idx + 1}"
                     Hoster(videoUrl, "Server $serverId - $label")
                 }
@@ -334,15 +335,12 @@ class PornHD3X(
 
     private fun resolveUrl(raw: String): String {
         val cleaned = raw.trim()
-        val embeddedHttpIndex = cleaned.indexOf("http", startIndex = 1, ignoreCase = true)
-        val normalized = if (embeddedHttpIndex != -1 && !cleaned.startsWith("http", ignoreCase = true)) {
-            cleaned.substring(embeddedHttpIndex)
-        } else {
-            cleaned
-        }
+        val httpMatch = Regex("""https?://\S+""", RegexOption.IGNORE_CASE).find(cleaned)
+        val normalized = httpMatch?.value ?: cleaned
 
         return when {
-            normalized.startsWith("https://") || normalized.startsWith("http://") -> normalized
+            normalized.startsWith("https://", ignoreCase = true) ||
+                normalized.startsWith("http://", ignoreCase = true) -> normalized
             normalized.startsWith("//") -> "https:$normalized"
             normalized.startsWith("/") -> "$baseUrl$normalized"
             else -> "$baseUrl/$normalized"
