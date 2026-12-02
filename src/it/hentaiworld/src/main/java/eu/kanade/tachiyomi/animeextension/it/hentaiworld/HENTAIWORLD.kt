@@ -55,25 +55,39 @@ class HENTAIWORLD(
 
     override fun popularAnimeParse(response: Response): AnimesPage = searchAnimeParse(response)
 
-    // Latest - Same format as search
+    // Latest
 
-    override fun latestUpdatesRequest(page: Int): Request = GET("$baseUrl/archive?page=$page", headers)
+    override fun latestUpdatesRequest(page: Int): Request = GET("$baseUrl/latest-episodes", headers)
 
     override fun latestUpdatesParse(response: Response): AnimesPage {
         val document = response.asJsoup()
-        val items = document.select("section.day-group a.card.card-ep").map { element ->
-            val anime = SAnime.create()
-            val rawHref = element.absUrl("href")
-            val seriesUrl = rawHref
-                .replace(Regex("""/watch/(.+?)-episode-\d+/?$"""), "/anime/$1")
-            anime.setUrlWithoutDomain(seriesUrl)
+        val elements = document.select("section.day-group a.card.card-ep, a.card-ep, a[href*='/watch/']")
 
-            val img = element.selectFirst("div.card-cover img")
-            anime.title = element.selectFirst("div.card-body h3.card-title")?.text()?.trim()
-                ?: img?.attr("alt")?.substringBefore(" - Episodio")?.trim().orEmpty()
-            anime.thumbnail_url = img?.attr("abs:src")?.ifBlank { img.attr("abs:data-src") }
-            anime
-        }
+        val items = elements.mapNotNull { element ->
+            val rawHref = element.absUrl("href").ifBlank {
+                element.attr("href").trim().let { href ->
+                    if (href.startsWith("http")) {
+                        href
+                    } else {
+                        "$baseUrl${if (href.startsWith("/")) "" else "/"}$href"
+                    }
+                }
+            }
+            if (rawHref.isBlank()) return@mapNotNull null
+
+            val seriesUrl = rawHref.replace(Regex("""/watch/(.+?)-episode-\d+/?$"""), "/anime/$1")
+            val img = element.selectFirst("div.card-cover img, img")
+            val title = element.selectFirst("div.card-body h3.card-title, .card-title, h3")?.text()?.trim()
+                ?: img?.attr("alt")?.substringBefore(" - Episodio")?.trim()
+                ?: return@mapNotNull null
+
+            SAnime.create().apply {
+                setUrlWithoutDomain(seriesUrl)
+                this.title = title
+                thumbnail_url = img?.attr("abs:src")?.ifBlank { img.attr("abs:data-src") }
+            }
+        }.distinctBy { it.url }
+
         return AnimesPage(items, false)
     }
 
