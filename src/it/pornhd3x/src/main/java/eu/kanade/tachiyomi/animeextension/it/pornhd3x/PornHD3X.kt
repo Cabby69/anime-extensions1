@@ -22,7 +22,10 @@ import java.security.MessageDigest
 import kotlin.random.Random
 
 @Source
-class PornHD3X : AnimeHttpSource() {
+class PornHD3X(
+    override val lang: String,
+    override val id: Long,
+) : AnimeHttpSource() {
 
     override val name = "PornHD3X"
     override val baseUrl = "https://www9.pornhd3x.tv"
