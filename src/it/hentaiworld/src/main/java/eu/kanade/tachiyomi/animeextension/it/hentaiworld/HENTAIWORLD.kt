@@ -169,24 +169,15 @@ class HENTAIWORLD(
         if (rawUrl.isEmpty()) return emptyList()
 
         val parts = hoster.internalData.split("|", limit = 2)
-        val kind = parts.getOrNull(0).orEmpty()
         val refererUrl = parts.getOrNull(1).orEmpty().ifBlank { "$baseUrl/" }
 
-        val videoHeaders = headers.newBuilder()
-            .set("Referer", refererUrl)
-            .build()
-
+        val kind = parts.getOrNull(0).orEmpty()
         if (kind.equals("direct", ignoreCase = true) ||
             rawUrl.contains(".mp4", ignoreCase = true) ||
             rawUrl.contains(".m3u8", ignoreCase = true)
         ) {
             return listOf(
-                Video(
-                    videoUrl = rawUrl,
-                    videoTitle = hoster.hosterName,
-                    url = rawUrl,
-                    headers = videoHeaders,
-                ),
+                Video(videoUrl = rawUrl, videoTitle = hoster.hosterName),
             ).sortVideos()
         }
 
@@ -206,14 +197,7 @@ class HENTAIWORLD(
         return when {
             hoster.hosterName.contains("HentaiWorld Server", ignoreCase = true) ||
                 hoster.hosterName.contains("AnimeWorld Server", ignoreCase = true) -> {
-                listOf(
-                    Video(
-                        videoUrl = url,
-                        videoTitle = hoster.hosterName,
-                        url = url,
-                        headers = videoHeaders,
-                    ),
-                )
+                listOf(Video(videoUrl = url, videoTitle = hoster.hosterName))
             }
             url.contains("https://doo") -> {
                 DoodExtractor(client).videoFromUrl(url, redirect = true)?.let(::listOf).orEmpty()
