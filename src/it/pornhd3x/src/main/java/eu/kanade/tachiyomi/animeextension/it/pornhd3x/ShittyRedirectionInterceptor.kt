@@ -1,4 +1,4 @@
-package eu.kanade.tachiyomi.animeextension.it.hentaiworld
+package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
 import eu.kanade.tachiyomi.network.GET
 import okhttp3.Cookie

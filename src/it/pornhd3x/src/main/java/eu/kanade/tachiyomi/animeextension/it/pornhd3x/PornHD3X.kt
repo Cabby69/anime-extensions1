@@ -1,4 +1,4 @@
-package eu.kanade.tachiyomi.animeextension.all.pornhd3x
+package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
@@ -14,6 +14,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import org.jsoup.Jsoup
@@ -30,6 +31,12 @@ class PornHD3X(
     override val name = "PornHD3X"
     override val baseUrl = "https://www9.pornhd3x.tv"
     override val supportsLatest = true
+
+    override val client: OkHttpClient by lazy {
+        super.client.newBuilder()
+            .addInterceptor(ShittyRedirectionInterceptor(super.client))
+            .build()
+    }
 
     private val json = Json {
         ignoreUnknownKeys = true
