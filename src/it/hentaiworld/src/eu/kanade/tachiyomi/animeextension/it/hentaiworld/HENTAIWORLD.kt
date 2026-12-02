@@ -506,6 +506,7 @@ class HENTAIWORLD :
             setDefaultValue("1080")
             summary = "%s"
 
+
             setOnPreferenceChangeListener { _, newValue ->
                 val selected = newValue as String
                 val index = findIndexOfValue(selected)
