@@ -74,7 +74,7 @@ class HENTAIWORLD(
             )
             if (rawHref.isBlank()) return@mapNotNull null
 
-            val img = element.selectFirst("div.card-cover span.ratio img, div.card-cover img, img")
+            val img = element.selectFirst("div.card-cover span.ratio img, div.card-cover img")
             val thumbUrl = extractImageUrl(img)
 
             val rawTitle = element.selectFirst("div.card-body h3.card-title, h3.card-title, .card-title, h3")
@@ -116,7 +116,7 @@ class HENTAIWORLD(
         val href = resolveUrl(element.absUrl("href").ifBlank { element.attr("href") })
         if (href.isBlank()) return null
 
-        val img = element.selectFirst("span.ar-cover span.ratio img, span.ar-cover img, img")
+        val img = element.selectFirst("span.ar-cover span.ratio img, span.ar-cover img")
         val rawTitle = element.selectFirst("span.ar-body b.ar-title, b.ar-title, .ar-title")
             ?.text()?.trim()
             .orEmpty()
@@ -138,8 +138,9 @@ class HENTAIWORLD(
         val document = response.asJsoup()
         val anime = SAnime.create()
 
+        val posterLink = document.selectFirst("a.w-poster[href]")
         val coverImg = document.selectFirst(
-            "div.dt-poster div.dt-cover img, div.w-poster img, span.ar-cover span.ratio img, span.ar-cover img, div.card-cover span.ratio img, div.card-cover img, img",
+            "a.w-poster span.ratio img, a.w-poster img, div.dt-poster div.dt-cover img, div.dt-poster img, div.w-poster span.ratio img, div.w-poster img, span.ar-cover span.ratio img, span.ar-cover img, div.card-cover span.ratio img, div.card-cover img",
         )
         val extractedThumb = extractImageUrl(coverImg)
         if (!extractedThumb.isNullOrBlank()) {
@@ -150,6 +151,7 @@ class HENTAIWORLD(
             ?.text()?.trim()
             .orEmpty()
             .ifBlank { coverImg?.attr("alt")?.trim().orEmpty() }
+            .ifBlank { posterLink?.attr("aria-label")?.removePrefix("Scheda di ")?.trim().orEmpty() }
 
         val cleanedTitle = cleanAnimeTitle(rawTitle)
         if (cleanedTitle.isNotBlank()) {
@@ -231,16 +233,18 @@ class HENTAIWORLD(
     private fun extractImageUrl(img: Element?): String? {
         if (img == null) return null
         val candidates = listOf(
-            img.attr("abs:src"),
             img.attr("src"),
-            img.attr("abs:data-src"),
+            img.attr("abs:src"),
             img.attr("data-src"),
-            img.attr("abs:data-lazy-src"),
+            img.attr("abs:data-src"),
             img.attr("data-lazy-src"),
+            img.attr("abs:data-lazy-src"),
         )
         for (candidate in candidates) {
             val resolved = resolveUrl(candidate)
-            if (resolved.isNotBlank()) return resolved
+            if (resolved.isNotBlank() && !resolved.startsWith("data:image", ignoreCase = true)) {
+                return resolved
+            }
         }
         return null
     }
