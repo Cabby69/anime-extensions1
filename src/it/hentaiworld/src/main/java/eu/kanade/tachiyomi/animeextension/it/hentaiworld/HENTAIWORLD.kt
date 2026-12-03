@@ -93,29 +93,14 @@ class HENTAIWORLD(
                 }
                 ?.ifBlank { img.attr("abs:data-src") }
 
-            val baseTitle = element.selectFirst("div.card-body h3.card-title, h3.card-title")?.text()?.trim()
+            val title = element.selectFirst("div.card-body h3.card-title, h3.card-title, .card-title, h3")?.text()?.trim()
                 ?.takeIf { it.isNotBlank() }
                 ?: img?.attr("alt")?.substringBefore(" - Episodio")?.trim()?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
 
-            val epText = element.selectFirst("div.card-body p.card-sub > span:first-child, p.card-sub > span:first-child")
-                ?.text()?.trim().orEmpty()
-            val epNum = getNumberFromEpsString(epText).ifBlank {
-                Regex("""-episode-(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
-                    .find(rawHref)?.groupValues?.get(1).orEmpty()
-            }
-
-            val displayTitle = if (epNum.isNotEmpty() && !baseTitle.contains("episodio $epNum", ignoreCase = true)) {
-                "$baseTitle - Episodio $epNum"
-            } else if (epText.isNotEmpty() && !baseTitle.contains(epText, ignoreCase = true)) {
-                "$baseTitle - $epText"
-            } else {
-                baseTitle
-            }
-
             SAnime.create().apply {
                 setUrlWithoutDomain(rawHref)
-                title = displayTitle
+                this.title = title
                 thumbnail_url = thumbUrl
             }
         }
@@ -154,10 +139,26 @@ class HENTAIWORLD(
         val document = response.asJsoup()
         val anime = SAnime.create()
 
-        val coverImg = document.selectFirst("div.dt-poster div.dt-cover img, div.w-poster img, img")
-        anime.thumbnail_url = coverImg?.attr("abs:src")?.ifBlank { coverImg.attr("abs:data-src") }
-        anime.title = document.selectFirst("div.dt-main h1, h1")?.text()?.trim()
-            ?: coverImg?.attr("alt")?.trim().orEmpty()
+        val coverImg = document.selectFirst("div.dt-poster div.dt-cover img, div.w-poster img, div.card-cover img, img")
+        anime.thumbnail_url = coverImg?.attr("abs:src")
+            ?.ifBlank {
+                coverImg.attr("src").trim().takeIf { it.isNotBlank() }?.let { raw ->
+                    when {
+                        raw.startsWith("http") -> raw
+                        raw.startsWith("//") -> "https:$raw"
+                        else -> "$baseUrl${if (raw.startsWith("/")) "" else "/"}$raw"
+                    }
+                }
+            }
+            ?.ifBlank { coverImg.attr("abs:data-src") }
+
+        val rawTitle = document.selectFirst("div.dt-main h1, h1")?.text()?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: coverImg?.attr("alt")?.substringBefore(" - Episodio")?.trim().orEmpty()
+
+        if (rawTitle.isNotBlank()) {
+            anime.title = rawTitle
+        }
 
         anime.description = document.selectFirst("section.dt-plot, section.box.w-info")?.text()?.trim()
         anime.genre = document.select("div.dt-genres a").joinToString(", ") { it.text().trim() }
