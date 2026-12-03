@@ -69,38 +69,25 @@ class HENTAIWORLD(
         )
 
         val items = elements.mapNotNull { element ->
-            val rawHref = element.absUrl("href").ifBlank {
-                element.attr("href").trim().let { href ->
-                    if (href.startsWith("http")) {
-                        href
-                    } else {
-                        "$baseUrl${if (href.startsWith("/")) "" else "/"}$href"
-                    }
-                }
-            }
+            val rawHref = resolveUrl(
+                element.absUrl("href").ifBlank { element.attr("href") },
+            )
             if (rawHref.isBlank()) return@mapNotNull null
 
             val img = element.selectFirst("div.card-cover span.ratio img, div.card-cover img, img")
-            val thumbUrl = img?.attr("abs:src")
-                ?.ifBlank {
-                    img.attr("src").trim().takeIf { it.isNotBlank() }?.let { raw ->
-                        when {
-                            raw.startsWith("http") -> raw
-                            raw.startsWith("//") -> "https:$raw"
-                            else -> "$baseUrl${if (raw.startsWith("/")) "" else "/"}$raw"
-                        }
-                    }
-                }
-                ?.ifBlank { img.attr("abs:data-src") }
+            val thumbUrl = extractImageUrl(img)
 
-            val title = element.selectFirst("div.card-body h3.card-title, h3.card-title, .card-title, h3")?.text()?.trim()
-                ?.takeIf { it.isNotBlank() }
-                ?: img?.attr("alt")?.substringBefore(" - Episodio")?.trim()?.takeIf { it.isNotBlank() }
-                ?: return@mapNotNull null
+            val rawTitle = element.selectFirst("div.card-body h3.card-title, h3.card-title, .card-title, h3")
+                ?.text()?.trim()
+                .orEmpty()
+                .ifBlank { img?.attr("alt")?.trim().orEmpty() }
+
+            val cleanTitle = cleanAnimeTitle(rawTitle)
+            if (cleanTitle.isBlank()) return@mapNotNull null
 
             SAnime.create().apply {
                 setUrlWithoutDomain(rawHref)
-                this.title = title
+                title = cleanTitle
                 thumbnail_url = thumbUrl
             }
         }
@@ -128,8 +115,8 @@ class HENTAIWORLD(
         val anime = SAnime.create()
         val img = element.selectFirst("span.ar-cover img")
         anime.setUrlWithoutDomain(element.absUrl("href"))
-        anime.title = img?.attr("alt")?.trim().orEmpty()
-        anime.thumbnail_url = img?.attr("abs:src")?.ifBlank { img.attr("abs:data-src") }
+        anime.title = cleanAnimeTitle(img?.attr("alt")?.trim().orEmpty())
+        anime.thumbnail_url = extractImageUrl(img)
         return anime
     }
 
@@ -139,25 +126,22 @@ class HENTAIWORLD(
         val document = response.asJsoup()
         val anime = SAnime.create()
 
-        val coverImg = document.selectFirst("div.dt-poster div.dt-cover img, div.w-poster img, div.card-cover img, img")
-        anime.thumbnail_url = coverImg?.attr("abs:src")
-            ?.ifBlank {
-                coverImg.attr("src").trim().takeIf { it.isNotBlank() }?.let { raw ->
-                    when {
-                        raw.startsWith("http") -> raw
-                        raw.startsWith("//") -> "https:$raw"
-                        else -> "$baseUrl${if (raw.startsWith("/")) "" else "/"}$raw"
-                    }
-                }
-            }
-            ?.ifBlank { coverImg.attr("abs:data-src") }
+        val coverImg = document.selectFirst(
+            "div.dt-poster div.dt-cover img, div.w-poster img, div.card-cover span.ratio img, div.card-cover img, img",
+        )
+        val extractedThumb = extractImageUrl(coverImg)
+        if (!extractedThumb.isNullOrBlank()) {
+            anime.thumbnail_url = extractedThumb
+        }
 
-        val rawTitle = document.selectFirst("div.dt-main h1, h1")?.text()?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: coverImg?.attr("alt")?.substringBefore(" - Episodio")?.trim().orEmpty()
+        val rawTitle = document.selectFirst("div.dt-main h1, h1, div.card-body h3.card-title, h3.card-title")
+            ?.text()?.trim()
+            .orEmpty()
+            .ifBlank { coverImg?.attr("alt")?.trim().orEmpty() }
 
-        if (rawTitle.isNotBlank()) {
-            anime.title = rawTitle
+        val cleanedTitle = cleanAnimeTitle(rawTitle)
+        if (cleanedTitle.isNotBlank()) {
+            anime.title = cleanedTitle
         }
 
         anime.description = document.selectFirst("section.dt-plot, section.box.w-info")?.text()?.trim()
@@ -185,15 +169,7 @@ class HENTAIWORLD(
 
         if (epLinks.isNotEmpty()) {
             return epLinks.mapNotNull { link ->
-                val href = link.absUrl("href").ifBlank {
-                    link.attr("href").trim().let { raw ->
-                        if (raw.startsWith("http")) {
-                            raw
-                        } else {
-                            "$baseUrl${if (raw.startsWith("/")) "" else "/"}$raw"
-                        }
-                    }
-                }
+                val href = resolveUrl(link.absUrl("href").ifBlank { link.attr("href") })
                 if (href.isBlank()) return@mapNotNull null
 
                 val epNumStr = getNumberFromEpsString(href.substringAfterLast("/"))
@@ -224,6 +200,46 @@ class HENTAIWORLD(
     }
 
     private fun getNumberFromEpsString(epsStr: String): String = Regex("""(\d+(?:\.\d+)?)""").find(epsStr)?.groupValues?.get(1).orEmpty()
+
+    private fun cleanAnimeTitle(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        if (Regex("""^episodi[oio]?\s*\d+(?:\.\d+)?(?:\s*[-–|•].*)?$""", RegexOption.IGNORE_CASE).matches(trimmed)) {
+            return ""
+        }
+        return trimmed
+            .replace(Regex("""\s*[-–|•/]\s*episodi[oio]?\s*\d+(?:\.\d+)?.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s+ep\.?\s*\d+(?:\.\d+)?.*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+    }
+
+    private fun extractImageUrl(img: Element?): String? {
+        if (img == null) return null
+        val candidates = listOf(
+            img.attr("abs:src"),
+            img.attr("src"),
+            img.attr("abs:data-src"),
+            img.attr("data-src"),
+            img.attr("abs:data-lazy-src"),
+            img.attr("data-lazy-src"),
+        )
+        for (candidate in candidates) {
+            val resolved = resolveUrl(candidate)
+            if (resolved.isNotBlank()) return resolved
+        }
+        return null
+    }
+
+    private fun resolveUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        return when {
+            trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            trimmed.startsWith("/") -> "$baseUrl$trimmed"
+            else -> "$baseUrl/$trimmed"
+        }
+    }
 
     // Video urls
 
