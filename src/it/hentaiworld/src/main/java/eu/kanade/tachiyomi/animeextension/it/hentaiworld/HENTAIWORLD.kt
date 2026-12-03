@@ -106,18 +106,30 @@ class HENTAIWORLD(
 
     override fun searchAnimeParse(response: Response): AnimesPage {
         val document = response.asJsoup()
-        val items = document.select("div#ar-grid div.ar-item a.ar").map(::searchAnimeFromElement)
-        val hasNext = document.selectFirst("nav.pager a[rel=next]") != null
+        val items = document.select("div#ar-grid div.ar-item a.ar[href], div.ar-item a.ar[href]")
+            .mapNotNull(::searchAnimeFromElement)
+        val hasNext = document.selectFirst("nav.pager a[rel=next], a.page-link[rel=next]") != null
         return AnimesPage(items, hasNext)
     }
 
-    private fun searchAnimeFromElement(element: Element): SAnime {
-        val anime = SAnime.create()
-        val img = element.selectFirst("span.ar-cover img")
-        anime.setUrlWithoutDomain(element.absUrl("href"))
-        anime.title = cleanAnimeTitle(img?.attr("alt")?.trim().orEmpty())
-        anime.thumbnail_url = extractImageUrl(img)
-        return anime
+    private fun searchAnimeFromElement(element: Element): SAnime? {
+        val href = resolveUrl(element.absUrl("href").ifBlank { element.attr("href") })
+        if (href.isBlank()) return null
+
+        val img = element.selectFirst("span.ar-cover span.ratio img, span.ar-cover img, img")
+        val rawTitle = element.selectFirst("span.ar-body b.ar-title, b.ar-title, .ar-title")
+            ?.text()?.trim()
+            .orEmpty()
+            .ifBlank { img?.attr("alt")?.trim().orEmpty() }
+
+        val cleanTitle = cleanAnimeTitle(rawTitle)
+        if (cleanTitle.isBlank()) return null
+
+        return SAnime.create().apply {
+            setUrlWithoutDomain(href)
+            title = cleanTitle
+            thumbnail_url = extractImageUrl(img)
+        }
     }
 
     // Details
@@ -127,14 +139,14 @@ class HENTAIWORLD(
         val anime = SAnime.create()
 
         val coverImg = document.selectFirst(
-            "div.dt-poster div.dt-cover img, div.w-poster img, div.card-cover span.ratio img, div.card-cover img, img",
+            "div.dt-poster div.dt-cover img, div.w-poster img, span.ar-cover span.ratio img, span.ar-cover img, div.card-cover span.ratio img, div.card-cover img, img",
         )
         val extractedThumb = extractImageUrl(coverImg)
         if (!extractedThumb.isNullOrBlank()) {
             anime.thumbnail_url = extractedThumb
         }
 
-        val rawTitle = document.selectFirst("div.dt-main h1, h1, div.card-body h3.card-title, h3.card-title")
+        val rawTitle = document.selectFirst("div.dt-main h1, h1, span.ar-body b.ar-title, b.ar-title, div.card-body h3.card-title, h3.card-title")
             ?.text()?.trim()
             .orEmpty()
             .ifBlank { coverImg?.attr("alt")?.trim().orEmpty() }
@@ -144,9 +156,12 @@ class HENTAIWORLD(
             anime.title = cleanedTitle
         }
 
-        anime.description = document.selectFirst("section.dt-plot, section.box.w-info")?.text()?.trim()
+        anime.description = document.selectFirst("section.dt-plot, section.box.w-info, span.ar-desc")?.text()?.trim()
         anime.genre = document.select("div.dt-genres a").joinToString(", ") { it.text().trim() }
-            .ifBlank { document.selectFirst("div.dt-genres")?.text()?.trim() }
+            .ifBlank {
+                document.selectFirst("div.dt-genres")?.text()?.trim()
+                    ?: document.selectFirst("span.ar-genres")?.text()?.trim()
+            }
 
         val infoText = document.select("aside.dt-side section.box[aria-labelledby=h-info]").text()
         anime.status = parseStatus(infoText)
