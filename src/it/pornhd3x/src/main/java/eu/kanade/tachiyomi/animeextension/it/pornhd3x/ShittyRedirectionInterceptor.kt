@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
-import eu.kanade.tachiyomi.network.GET
 import okhttp3.Cookie
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -13,28 +12,36 @@ class ShittyRedirectionInterceptor(private val client: OkHttpClient) : Intercept
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val response = chain.proceed(request)
-        // ignore non-protected requests
+
         if (response.code != 202) return response
+
         return try {
-            chain.proceed(loadCookies(request, response))
+            val newRequest = loadCookies(request, response)
+            response.close()
+            chain.proceed(newRequest)
+        } catch (e: IOException) {
+            response.close()
+            throw e
         } catch (e: Throwable) {
-            // Because OkHttp's enqueue only handles IOExceptions, wrap the exception so that
-            // we don't crash the entire app
+            response.close()
             e.printStackTrace()
-            throw IOException(e)
+            throw IOException("Failed to handle 202 redirection cookie", e)
         }
     }
 
     private fun loadCookies(request: Request, response: Response): Request {
-        val (cookieString) = """document\.cookie="([^"]+)""".toRegex()
-            .find(response.body.string())!!.destructured
-        val cookie = Cookie.parse(request.url, cookieString)!!
+        val body = response.body.string()
+        val match = """document\.cookie="([^"]+)""".toRegex().find(body)
+            ?: throw IOException("Cookie pattern not found in 202 response")
+
+        val cookieString = match.destructured.component1()
+        val cookie = Cookie.parse(request.url, cookieString)
+            ?: throw IOException("Invalid cookie string: $cookieString")
 
         client.cookieJar.saveFromResponse(request.url, listOf(cookie))
-        val headers = request.headers.newBuilder()
-            .add("Cookie", cookie.toString())
-            .build()
 
-        return GET(request.url.toString(), headers)
+        return request.newBuilder()
+            .header("Cookie", "${cookie.name}=${cookie.value}")
+            .build()
     }
 }
