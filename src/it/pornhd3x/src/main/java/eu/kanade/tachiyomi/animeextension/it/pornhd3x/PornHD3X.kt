@@ -2,12 +2,12 @@ package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
 import eu.kanade.tachiyomi.animeserver.models.Hoster
 import eu.kanade.tachiyomi.animeserver.models.Video
-import eu.kanade.tachiyomi.annotations.Source
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.AnimeFilterList
 import eu.kanade.tachiyomi.source.model.SAnime
 import eu.kanade.tachiyomi.source.model.SEpisode
 import eu.kanade.tachiyomi.source.online.ParsedAnimeHttpSource
+import keiyoushi.utils.Source
 import okhttp3.Headers
 import okhttp3.Request
 import okhttp3.Response
@@ -15,20 +15,17 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 @Source
-class PornHD3X : ParsedAnimeHttpSource() {
+abstract class PornHD3X : ParsedAnimeHttpSource() {
 
-    override val name = "PornHD3X"
-    override val baseUrl = "https://okxxx.cam"
-    override val lang = "it"
-    override val supportsLatest = true
+    private val siteUrl = "https://okxxx.cam"
 
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
-        .add("Referer", "$baseUrl/")
+        .add("Referer", "$siteUrl/")
 
     // --- CATALOGO / RICERCA ---
 
     override fun popularAnimeRequest(page: Int): Request {
-        val url = if (page <= 1) "$baseUrl/" else "$baseUrl/page/$page/"
+        val url = if (page <= 1) "$siteUrl/" else "$siteUrl/page/$page/"
         return GET(url, headers)
     }
 
@@ -61,9 +58,9 @@ class PornHD3X : ParsedAnimeHttpSource() {
     override fun searchAnimeRequest(page: Int, query: String, filters: AnimeFilterList): Request {
         val encoded = query.trim().replace(" ", "+")
         val url = if (page <= 1) {
-            "$baseUrl/?s=$encoded"
+            "$siteUrl/?s=$encoded"
         } else {
-            "$baseUrl/page/$page/?s=$encoded"
+            "$siteUrl/page/$page/?s=$encoded"
         }
         return GET(url, headers)
     }
@@ -100,7 +97,7 @@ class PornHD3X : ParsedAnimeHttpSource() {
     // --- ESTRAZIONE HOSTER & STREAM (.m3u8) ---
 
     override fun fetchHosterList(episode: SEpisode): List<Hoster> {
-        val pageUrl = if (episode.url.startsWith("http")) episode.url else "$baseUrl${episode.url}"
+        val pageUrl = if (episode.url.startsWith("http")) episode.url else "$siteUrl${episode.url}"
         val doc = client.newCall(GET(pageUrl, headers)).execute().asJsoup()
 
         val embedUrl = doc.selectFirst("meta[itemprop=embedUrl]")?.attr("content")?.trim()
@@ -113,7 +110,7 @@ class PornHD3X : ParsedAnimeHttpSource() {
 
     override fun fetchVideoList(hoster: Hoster): List<Video> {
         val embedHeaders = headersBuilder()
-            .set("Referer", "$baseUrl/")
+            .set("Referer", "$siteUrl/")
             .build()
 
         val embedHtml = client.newCall(GET(hoster.hosterUrl, embedHeaders))
