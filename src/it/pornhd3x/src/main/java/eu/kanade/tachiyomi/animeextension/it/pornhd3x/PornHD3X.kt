@@ -1,37 +1,42 @@
-package eu.kanade.tachiyomi.animeextension.it.pornhd3x
+﻿package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
-import eu.kanade.tachiyomi.animeserver.models.Hoster
-import eu.kanade.tachiyomi.animeserver.models.Video
+import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+import eu.kanade.tachiyomi.animesource.model.AnimesPage
+import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.animesource.model.SEpisode
+import eu.kanade.tachiyomi.animesource.model.Video
+import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.network.GET
-import eu.kanade.tachiyomi.source.model.AnimeFilterList
-import eu.kanade.tachiyomi.source.model.SAnime
-import eu.kanade.tachiyomi.source.model.SEpisode
-import eu.kanade.tachiyomi.source.online.ParsedAnimeHttpSource
-import keiyoushi.utils.Source
+import keiyoushi.annotation.Source
 import okhttp3.Headers
 import okhttp3.Request
 import okhttp3.Response
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 @Source
-abstract class PornHD3X : ParsedAnimeHttpSource() {
+abstract class PornHD3X : AnimeHttpSource() {
 
     private val siteUrl = "https://okxxx.cam"
+
+    override val supportsLatest: Boolean = true
 
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
         .add("Referer", "$siteUrl/")
 
-    // --- CATALOGO / RICERCA ---
+    private fun Response.toDocument(): Document = Jsoup.parse(body.string(), request.url.toString())
 
-    override fun popularAnimeRequest(page: Int): Request {
-        val url = if (page <= 1) "$siteUrl/" else "$siteUrl/page/$page/"
-        return GET(url, headers)
+    private fun parseVideoPage(response: Response): AnimesPage {
+        val doc = response.toDocument()
+        val elements = doc.select("article.thumb-block.video-preview-item")
+        val entries = elements.map { element -> animeFromElement(element) }
+        val hasNextPage = doc.selectFirst(".pagination a.next, .pagination a:contains(Next), .pagination a:contains(Last)") != null
+        return AnimesPage(entries, hasNextPage)
     }
 
-    override fun popularAnimeSelector(): String = "article.thumb-block.video-preview-item"
-
-    override fun popularAnimeFromElement(element: Element): SAnime = SAnime.create().apply {
+    private fun animeFromElement(element: Element): SAnime = SAnime.create().apply {
         val linkEl = element.selectFirst("a[href]")
         setUrlWithoutDomain(linkEl?.attr("abs:href") ?: "")
 
@@ -48,12 +53,18 @@ abstract class PornHD3X : ParsedAnimeHttpSource() {
         thumbnail_url = thumb?.trim()
     }
 
-    override fun popularAnimeNextPageSelector(): String = ".pagination a.next, .pagination a:contains(Next), .pagination a:contains(Last)"
+    // --- CATALOGO / RICERCA ---
+
+    override fun popularAnimeRequest(page: Int): Request {
+        val url = if (page <= 1) "$siteUrl/" else "$siteUrl/page/$page/"
+        return GET(url, headers)
+    }
+
+    override fun popularAnimeParse(response: Response): AnimesPage = parseVideoPage(response)
 
     override fun latestUpdatesRequest(page: Int): Request = popularAnimeRequest(page)
-    override fun latestUpdatesSelector(): String = popularAnimeSelector()
-    override fun latestUpdatesFromElement(element: Element): SAnime = popularAnimeFromElement(element)
-    override fun latestUpdatesNextPageSelector(): String = popularAnimeNextPageSelector()
+
+    override fun latestUpdatesParse(response: Response): AnimesPage = parseVideoPage(response)
 
     override fun searchAnimeRequest(page: Int, query: String, filters: AnimeFilterList): Request {
         val encoded = query.trim().replace(" ", "+")
@@ -65,14 +76,14 @@ abstract class PornHD3X : ParsedAnimeHttpSource() {
         return GET(url, headers)
     }
 
-    override fun searchAnimeSelector(): String = popularAnimeSelector()
-    override fun searchAnimeFromElement(element: Element): SAnime = popularAnimeFromElement(element)
-    override fun searchAnimeNextPageSelector(): String = popularAnimeNextPageSelector()
+    override fun searchAnimeParse(response: Response): AnimesPage = parseVideoPage(response)
+
+    override fun seasonListParse(response: Response): List<SAnime> = emptyList()
 
     // --- "EPISODIO" UNICO (PAGINA VIDEO) ---
 
     override fun episodeListParse(response: Response): List<SEpisode> {
-        val doc = response.asJsoup()
+        val doc = response.toDocument()
         val videoUrl = response.request.url.toString()
         val episode = SEpisode.create().apply {
             setUrlWithoutDomain(videoUrl)
@@ -82,24 +93,21 @@ abstract class PornHD3X : ParsedAnimeHttpSource() {
         return listOf(episode)
     }
 
-    override fun episodeListSelector(): String = throw UnsupportedOperationException()
-    override fun episodeFromElement(element: Element): SEpisode = throw UnsupportedOperationException()
-
     // --- DETTAGLI ---
 
-    override fun animeDetailsParse(document: Document): SAnime = SAnime.create().apply {
-        title = document.selectFirst("h1")?.text()?.trim() ?: title
-        description = document.selectFirst("meta[itemprop=description]")?.attr("content")?.trim()
-        thumbnail_url = document.selectFirst("meta[itemprop=thumbnailUrl]")?.attr("content")?.trim()
-            ?: thumbnail_url
+    override fun animeDetailsParse(response: Response): SAnime {
+        val doc = response.toDocument()
+        return SAnime.create().apply {
+            title = doc.selectFirst("h1")?.text()?.trim() ?: "Video"
+            description = doc.selectFirst("meta[itemprop=description]")?.attr("content")?.trim()
+            thumbnail_url = doc.selectFirst("meta[itemprop=thumbnailUrl]")?.attr("content")?.trim()
+        }
     }
 
     // --- ESTRAZIONE HOSTER & STREAM (.m3u8) ---
 
-    override fun fetchHosterList(episode: SEpisode): List<Hoster> {
-        val pageUrl = if (episode.url.startsWith("http")) episode.url else "$siteUrl${episode.url}"
-        val doc = client.newCall(GET(pageUrl, headers)).execute().asJsoup()
-
+    override fun hosterListParse(response: Response): List<Hoster> {
+        val doc = response.toDocument()
         val embedUrl = doc.selectFirst("meta[itemprop=embedUrl]")?.attr("content")?.trim()
             ?.takeIf { it.isNotBlank() }
             ?: doc.selectFirst(".video-player iframe[src]")?.attr("abs:src")?.trim()
@@ -108,16 +116,8 @@ abstract class PornHD3X : ParsedAnimeHttpSource() {
         return listOf(Hoster(embedUrl, "VidoDown"))
     }
 
-    override fun fetchVideoList(hoster: Hoster): List<Video> {
-        val embedHeaders = headersBuilder()
-            .set("Referer", "$siteUrl/")
-            .build()
-
-        val embedHtml = client.newCall(GET(hoster.hosterUrl, embedHeaders))
-            .execute()
-            .body
-            .string()
-
+    override fun videoListParse(response: Response, hoster: Hoster): List<Video> {
+        val embedHtml = response.body.string()
         val m3u8Regex = Regex("""https?:\\?/\\?/[^\s"'<>\\]+?\.m3u8[^\s"'<>\\]*""")
         val rawMatch = m3u8Regex.find(embedHtml)?.value ?: return emptyList()
         val streamUrl = rawMatch.replace("\\/", "/")
