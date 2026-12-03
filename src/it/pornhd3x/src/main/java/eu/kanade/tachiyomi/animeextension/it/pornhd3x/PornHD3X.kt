@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
-import eu.kanade.tachiyomi.annotations.Source
 import eu.kanade.tachiyomi.animeserver.models.Hoster
 import eu.kanade.tachiyomi.animeserver.models.Video
+import eu.kanade.tachiyomi.annotations.Source
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.AnimeFilterList
 import eu.kanade.tachiyomi.source.model.SAnime
