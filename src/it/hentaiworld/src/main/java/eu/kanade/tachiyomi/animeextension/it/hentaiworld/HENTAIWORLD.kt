@@ -58,15 +58,15 @@ class HENTAIWORLD(
     // Latest
 
     override fun latestUpdatesRequest(page: Int): Request {
-        val url = if (page > 1) "$baseUrl/?page=$page" else "$baseUrl/"
+        val url = if (page > 1) "$baseUrl/latest-episodes?page=$page" else "$baseUrl/latest-episodes"
         return GET(url, headers)
     }
 
     override fun latestUpdatesParse(response: Response): AnimesPage {
         val document = response.asJsoup()
-        val grid = document.selectFirst("div#home-eps")
-        val elements = grid?.select("a.card.card-ep[href]")
-            ?: document.select("a.card.card-ep[href], a[href*='/watch/']")
+        val elements = document.select(
+            "section.day-group div.grid.grid-eps a.card.card-ep[href], div#home-eps a.card.card-ep[href], a.card.card-ep[href]",
+        )
 
         val items = elements.mapNotNull { element ->
             val rawHref = element.absUrl("href").ifBlank {
@@ -80,14 +80,35 @@ class HENTAIWORLD(
             }
             if (rawHref.isBlank()) return@mapNotNull null
 
-            val img = element.selectFirst("div.card-cover img, img")
-            val baseTitle = element.selectFirst("div.card-body h3.card-title, h3.card-title, .card-title, h3")?.text()?.trim()
-                ?: img?.attr("alt")?.substringBefore(" - Episodio")?.trim()
+            val img = element.selectFirst("div.card-cover span.ratio img, div.card-cover img, img")
+            val thumbUrl = img?.attr("abs:src")
+                ?.ifBlank {
+                    img.attr("src").trim().takeIf { it.isNotBlank() }?.let { raw ->
+                        when {
+                            raw.startsWith("http") -> raw
+                            raw.startsWith("//") -> "https:$raw"
+                            else -> "$baseUrl${if (raw.startsWith("/")) "" else "/"}$raw"
+                        }
+                    }
+                }
+                ?.ifBlank { img.attr("abs:data-src") }
+
+            val baseTitle = element.selectFirst("div.card-body h3.card-title, h3.card-title")?.text()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: img?.attr("alt")?.substringBefore(" - Episodio")?.trim()?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
 
-            val epLabel = element.selectFirst("p.card-sub span, p.card-sub, span.badge")?.text()?.trim().orEmpty()
-            val displayTitle = if (epLabel.isNotEmpty() && !baseTitle.contains(epLabel, ignoreCase = true)) {
-                "$baseTitle - $epLabel"
+            val epText = element.selectFirst("div.card-body p.card-sub > span:first-child, p.card-sub > span:first-child")
+                ?.text()?.trim().orEmpty()
+            val epNum = getNumberFromEpsString(epText).ifBlank {
+                Regex("""-episode-(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+                    .find(rawHref)?.groupValues?.get(1).orEmpty()
+            }
+
+            val displayTitle = if (epNum.isNotEmpty() && !baseTitle.contains("episodio $epNum", ignoreCase = true)) {
+                "$baseTitle - Episodio $epNum"
+            } else if (epText.isNotEmpty() && !baseTitle.contains(epText, ignoreCase = true)) {
+                "$baseTitle - $epText"
             } else {
                 baseTitle
             }
@@ -95,11 +116,11 @@ class HENTAIWORLD(
             SAnime.create().apply {
                 setUrlWithoutDomain(rawHref)
                 title = displayTitle
-                thumbnail_url = img?.attr("abs:src")?.ifBlank { img.attr("abs:data-src") }
+                thumbnail_url = thumbUrl
             }
         }
 
-        val hasNext = grid?.attr("data-more")?.trim() == "1"
+        val hasNext = document.selectFirst("nav.pager a[rel=next], a.page-link[rel=next]") != null
         return AnimesPage(items, hasNext)
     }
 
