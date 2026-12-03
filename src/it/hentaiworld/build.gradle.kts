@@ -1,4 +1,4 @@
-import io.github.keiyoushi.gradle.api.ContentWarning
+﻿import io.github.keiyoushi.gradle.api.ContentWarning
 
 plugins {
     alias(kei.plugins.extension)
@@ -6,7 +6,7 @@ plugins {
 
 yuzono {
     name = "HentaiWorld"
-    versionCode = 1
+    versionCode = 2
     contentWarning = ContentWarning.NSFW
     libVersion = "16"
 
