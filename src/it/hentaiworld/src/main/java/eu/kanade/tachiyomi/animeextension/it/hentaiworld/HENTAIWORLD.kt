@@ -64,7 +64,9 @@ class HENTAIWORLD(
 
     override fun latestUpdatesParse(response: Response): AnimesPage {
         val document = response.asJsoup()
-        val elements = document.select("div#home-eps a[href*='/watch/'], section.day-group a.card.card-ep, a.card-ep, a[href*='/watch/']")
+        val grid = document.selectFirst("div#home-eps")
+        val elements = grid?.select("a.card.card-ep[href]")
+            ?: document.select("a.card.card-ep[href], a[href*='/watch/']")
 
         val items = elements.mapNotNull { element ->
             val rawHref = element.absUrl("href").ifBlank {
@@ -78,20 +80,27 @@ class HENTAIWORLD(
             }
             if (rawHref.isBlank()) return@mapNotNull null
 
-            val seriesUrl = rawHref.replace(Regex("""/watch/(.+?)-episode-\d+/?$"""), "/anime/$1")
             val img = element.selectFirst("div.card-cover img, img")
-            val title = element.selectFirst("div.card-body h3.card-title, .card-title, h3")?.text()?.trim()
+            val baseTitle = element.selectFirst("div.card-body h3.card-title, h3.card-title, .card-title, h3")?.text()?.trim()
                 ?: img?.attr("alt")?.substringBefore(" - Episodio")?.trim()
                 ?: return@mapNotNull null
 
+            val epLabel = element.selectFirst("p.card-sub span, p.card-sub, span.badge")?.text()?.trim().orEmpty()
+            val displayTitle = if (epLabel.isNotEmpty() && !baseTitle.contains(epLabel, ignoreCase = true)) {
+                "$baseTitle - $epLabel"
+            } else {
+                baseTitle
+            }
+
             SAnime.create().apply {
-                setUrlWithoutDomain(seriesUrl)
-                this.title = title
+                setUrlWithoutDomain(rawHref)
+                title = displayTitle
                 thumbnail_url = img?.attr("abs:src")?.ifBlank { img.attr("abs:data-src") }
             }
-        }.distinctBy { it.url }
+        }
 
-        return AnimesPage(items, false)
+        val hasNext = grid?.attr("data-more")?.trim() == "1"
+        return AnimesPage(items, hasNext)
     }
 
     // Search
@@ -124,12 +133,12 @@ class HENTAIWORLD(
         val document = response.asJsoup()
         val anime = SAnime.create()
 
-        val coverImg = document.selectFirst("div.dt-poster div.dt-cover img")
+        val coverImg = document.selectFirst("div.dt-poster div.dt-cover img, div.w-poster img, img")
         anime.thumbnail_url = coverImg?.attr("abs:src")?.ifBlank { coverImg.attr("abs:data-src") }
-        anime.title = document.selectFirst("div.dt-main h1")?.text()?.trim()
+        anime.title = document.selectFirst("div.dt-main h1, h1")?.text()?.trim()
             ?: coverImg?.attr("alt")?.trim().orEmpty()
 
-        anime.description = document.selectFirst("section.dt-plot")?.text()?.trim()
+        anime.description = document.selectFirst("section.dt-plot, section.box.w-info")?.text()?.trim()
         anime.genre = document.select("div.dt-genres a").joinToString(", ") { it.text().trim() }
             .ifBlank { document.selectFirst("div.dt-genres")?.text()?.trim() }
 
@@ -149,23 +158,47 @@ class HENTAIWORLD(
 
     override fun episodeListParse(response: Response): List<SEpisode> {
         val document = response.asJsoup()
-        return document.select("div#ep-grid div.ep-item").mapNotNull { item ->
-            val link = item.selectFirst("a.card-ep[href], a[href]") ?: return@mapNotNull null
-            val episode = SEpisode.create()
-            episode.setUrlWithoutDomain(link.absUrl("href"))
+        val epLinks = document.select("div.eplist-items a.eplist-item[href]")
+            .ifEmpty { document.select("div#ep-grid div.ep-item a[href]") }
 
-            val epAttr = item.attr("data-ep").trim()
-            val labelText = link.text().trim().ifBlank {
-                if (epAttr.isNotEmpty()) "Episodio $epAttr" else link.attr("href").substringAfterLast("/")
-            }
-            episode.name = labelText
+        if (epLinks.isNotEmpty()) {
+            return epLinks.mapNotNull { link ->
+                val href = link.absUrl("href").ifBlank {
+                    link.attr("href").trim().let { raw ->
+                        if (raw.startsWith("http")) {
+                            raw
+                        } else {
+                            "$baseUrl${if (raw.startsWith("/")) "" else "/"}$raw"
+                        }
+                    }
+                }
+                if (href.isBlank()) return@mapNotNull null
 
-            val epNum = epAttr.toFloatOrNull()
-                ?: getNumberFromEpsString(labelText).toFloatOrNull()
-                ?: 1F
-            episode.episode_number = epNum
-            episode
-        }.reversed()
+                val epNumStr = getNumberFromEpsString(href.substringAfterLast("/"))
+                    .ifBlank { getNumberFromEpsString(link.text()) }
+                val epNum = epNumStr.toFloatOrNull() ?: 1F
+
+                SEpisode.create().apply {
+                    setUrlWithoutDomain(href)
+                    episode_number = epNum
+                    name = if (epNumStr.isNotBlank()) "Episodio $epNumStr" else link.text().trim().ifBlank { "Episodio" }
+                }
+            }.distinctBy { it.url }.reversed()
+        }
+
+        val currentUrl = document.location()
+        if (currentUrl.contains("/watch/")) {
+            val epNumStr = getNumberFromEpsString(currentUrl.substringAfterLast("/"))
+            return listOf(
+                SEpisode.create().apply {
+                    setUrlWithoutDomain(currentUrl)
+                    episode_number = epNumStr.toFloatOrNull() ?: 1F
+                    name = if (epNumStr.isNotBlank()) "Episodio $epNumStr" else "Episodio"
+                },
+            )
+        }
+
+        return emptyList()
     }
 
     private fun getNumberFromEpsString(epsStr: String): String = Regex("""(\d+(?:\.\d+)?)""").find(epsStr)?.groupValues?.get(1).orEmpty()
