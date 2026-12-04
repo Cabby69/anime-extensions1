@@ -12,7 +12,7 @@ yuzono {
 
     source {
         lang = "it"
-        baseUrl = "https://okxxx.cam"
+        baseUrl = "https://www9.pornhd3x.tv"
     }
 }
 

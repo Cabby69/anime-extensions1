@@ -26,6 +26,9 @@ abstract class PornHD3X : AnimeHttpSource() {
 
     private val siteUrl = "https://www9.pornhd3x.tv"
 
+    override val baseUrl: String
+        get() = siteUrl
+
     private val tokenSaltSource =
         "n1sqcua67bcq9826avrbi6m49vd7shxkn985mhodk06twz87wwxtp3dqiicks2dfyud213k6ygiomq01s94e4tr9v0k887bkyud213k6ygiomq01s94e4tr9v0k887bkqocxzw39esdyfhvtkpzq9n4e7at4kc6k8sxom08bl4dukp16h09oplu7zov4m5f8"
 
@@ -212,8 +215,14 @@ abstract class PornHD3X : AnimeHttpSource() {
         return hosters
     }
 
+    override fun hosterVideoListRequest(hoster: Hoster): Request {
+        val meta = runCatching { JSONObject(hoster.hosterUrl) }.getOrNull()
+        val referer = meta?.optString("referer")?.takeIf { it.isNotBlank() } ?: "$siteUrl/"
+        return GET(referer, headers)
+    }
+
     override fun videoListParse(response: Response, hoster: Hoster): List<Video> {
-        val rawBody = response.body.string()
+        val rawBody = runCatching { response.body.string() }.getOrDefault("")
         val meta = runCatching { JSONObject(hoster.hosterUrl) }.getOrNull()
         val origin = meta?.optString("origin")?.takeIf { it.isNotBlank() } ?: siteUrl
         val referer = meta?.optString("referer")?.takeIf { it.isNotBlank() } ?: "$origin/"
