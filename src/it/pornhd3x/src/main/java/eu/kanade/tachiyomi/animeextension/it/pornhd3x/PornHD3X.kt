@@ -29,6 +29,8 @@ abstract class PornHD3X : AnimeHttpSource() {
     override val baseUrl: String
         get() = siteUrl
 
+    override val supportsLatest: Boolean = true
+
     private val tokenSaltSource =
         "n1sqcua67bcq9826avrbi6m49vd7shxkn985mhodk06twz87wwxtp3dqiicks2dfyud213k6ygiomq01s94e4tr9v0k887bkyud213k6ygiomq01s94e4tr9v0k887bkqocxzw39esdyfhvtkpzq9n4e7at4kc6k8sxom08bl4dukp16h09oplu7zov4m5f8"
 
@@ -37,15 +39,14 @@ abstract class PornHD3X : AnimeHttpSource() {
     private val defaultUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    override val supportsLatest: Boolean = true
-
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
-        .add("Referer", "$siteUrl/")
-        .add("User-Agent", defaultUserAgent)
+        .set("Referer", "$siteUrl/")
+        .set("User-Agent", defaultUserAgent)
 
-    private fun Response.toDocument(): Document = Jsoup.parse(body.string(), request.url.toString())
+    private fun Response.toDocument(): Document =
+        Jsoup.parse(body.string(), request.url.toString())
 
-    private fun cleanThumbUrl(raw: String?, origin: String): String? {
+    private fun resolveUrl(raw: String?, origin: String): String? {
         val value = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
         return when {
             value.startsWith("http://") || value.startsWith("https://") -> value
@@ -55,134 +56,138 @@ abstract class PornHD3X : AnimeHttpSource() {
         }
     }
 
-    private fun extractBackgroundImage(style: String?): String? {
+    private fun extractBackgroundUrl(style: String?): String? {
         if (style.isNullOrBlank()) return null
-        val match = Regex("""url\(['"]?([^'")]+)['"]?\)""").find(style)
-        return match?.groupValues?.getOrNull(1)?.trim()
+        return Regex("""url\(['"]?([^'")]+)['"]?\)""")
+            .find(style)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
     }
 
-    private fun parseVideoPage(response: Response, searchQuery: String? = null): AnimesPage {
-        val doc = response.toDocument()
-        val origin = response.request.url.toString().toHttpUrl().let { "${it.scheme}://${it.host}" }
-
-        // Seleziona solo le card video (esclude eventuali link menu con classe ml-item)
-        val elements = doc.select("div.ml-item, .movies-list .ml-item, article.thumb-block.video-preview-item")
-            .filter { el -> el.selectFirst("a[href*=/movies/]") != null }
-
-        var entries = elements.map { element -> animeFromElement(element, origin) }
-            .filter { it.url.isNotBlank() }
-
-        if (!searchQuery.isNullOrBlank()) {
-            val tokens = searchQuery.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
-            val filtered = entries.filter { anime ->
-                val hay = anime.title.lowercase()
-                tokens.all { tok -> hay.contains(tok) }
-            }
-            if (filtered.isNotEmpty()) {
-                entries = filtered
-            }
-        }
-
-        val hasNextPage = doc.selectFirst(
-            ".pagination a[data-ci-pagination-page], .pagination a.next, .pagination li.active + li a, .pagination a:contains(Next), .pagination a:contains(»)",
-        ) != null
-
-        return AnimesPage(entries, hasNextPage)
-    }
-
-    private fun animeFromElement(element: Element, origin: String): SAnime = SAnime.create().apply {
-        val linkEl = element.selectFirst("a[href*=/movies/], a.ml-mask[href], a[href]")
-        val absHref = linkEl?.attr("abs:href")?.takeIf { it.isNotBlank() }
-            ?: linkEl?.attr("href")?.let { cleanThumbUrl(it, origin) }
-            ?: ""
-        setUrlWithoutDomain(absHref)
-
-        val rawTitle = element.selectFirst(".mli-info h2, h2, h3, .title")?.text()?.takeIf { it.isNotBlank() }
-            ?: linkEl?.attr("title")?.takeIf { it.isNotBlank() }
-            ?: linkEl?.text()?.takeIf { it.isNotBlank() }
-            ?: "Video"
-        title = rawTitle.trim()
-
-        val thumb = element.selectFirst("img")?.let { img ->
-            img.attr("data-original").ifBlank {
-                img.attr("data-src").ifBlank { img.attr("src") }
-            }
-        } ?: element.attr("data-main-thumb").takeIf { it.isNotBlank() }
-
-        thumbnail_url = cleanThumbUrl(thumb, origin)
-    }
-
-    // --- CATALOGO / RICERCA ---
+    // --- CATALOGO & RICERCA ---
 
     override fun popularAnimeRequest(page: Int): Request {
         val url = if (page <= 1) "$siteUrl/" else "$siteUrl/page-$page"
         return GET(url, headers)
     }
 
-    override fun popularAnimeParse(response: Response): AnimesPage = parseVideoPage(response)
+    override fun popularAnimeParse(response: Response): AnimesPage =
+        parseCatalogPage(response)
 
-    override fun latestUpdatesRequest(page: Int): Request = popularAnimeRequest(page)
+    override fun latestUpdatesRequest(page: Int): Request =
+        popularAnimeRequest(page)
 
-    override fun latestUpdatesParse(response: Response): AnimesPage = parseVideoPage(response)
+    override fun latestUpdatesParse(response: Response): AnimesPage =
+        parseCatalogPage(response)
 
     override fun searchAnimeRequest(page: Int, query: String, filters: AnimeFilterList): Request {
-        val encoded = query.trim().replace(" ", "+")
-        val url = if (page <= 1) {
-            "$siteUrl/?s=$encoded"
-        } else {
-            "$siteUrl/page-$page?s=$encoded"
-        }
+        val base = if (page <= 1) "$siteUrl/" else "$siteUrl/page-$page"
+        val url = base.toHttpUrl().newBuilder()
+            .addQueryParameter("s", query.trim())
+            .build()
+            .toString()
         return GET(url, headers)
     }
 
     override fun searchAnimeParse(response: Response): AnimesPage {
         val query = response.request.url.queryParameter("s")
-        return parseVideoPage(response, query)
+        return parseCatalogPage(response, query)
     }
 
     override fun seasonListParse(response: Response): List<SAnime> = emptyList()
 
-    // --- "EPISODIO" UNICO (PAGINA VIDEO) ---
-
-    override fun episodeListParse(response: Response): List<SEpisode> {
+    private fun parseCatalogPage(response: Response, searchQuery: String? = null): AnimesPage {
         val doc = response.toDocument()
-        val videoUrl = response.request.url.toString()
-        val episodeTitle = doc.selectFirst("div.mvic-desc h3, h1")?.text()?.trim()?.takeIf { it.isNotBlank() }
-            ?: doc.selectFirst("title")?.text()?.substringBefore(" - ")?.trim()?.takeIf { it.isNotBlank() }
-            ?: "Video"
+        val origin = response.request.url.toString().toHttpUrl().let { "${it.scheme}://${it.host}" }
 
-        val episode = SEpisode.create().apply {
-            setUrlWithoutDomain(videoUrl)
-            name = episodeTitle
-            episode_number = 1f
+        val cards = doc.select(".movies-list .ml-item, div.ml-item")
+            .filter { it.selectFirst("a[href*=/movies/]") != null }
+
+        var items = cards.mapNotNull { card -> animeFromCard(card, origin) }
+
+        if (!searchQuery.isNullOrBlank()) {
+            val terms = searchQuery.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+            val filtered = items.filter { anime ->
+                val titleLower = anime.title.lowercase()
+                terms.all { titleLower.contains(it) }
+            }
+            if (filtered.isNotEmpty()) {
+                items = filtered
+            }
         }
-        return listOf(episode)
+
+        val hasNext = doc.selectFirst(
+            ".pagination a[data-ci-pagination-page], .pagination a.next, .pagination li.active + li a, .pagination a:contains(Next), .pagination a:contains(»)",
+        ) != null
+
+        return AnimesPage(items, hasNext)
     }
 
-    // --- DETTAGLI ---
+    private fun animeFromCard(card: Element, origin: String): SAnime? {
+        val link = card.selectFirst("a[href*=/movies/], a.ml-mask[href], a[href]") ?: return null
+        val href = link.attr("abs:href").takeIf { it.isNotBlank() }
+            ?: resolveUrl(link.attr("href"), origin)
+            ?: return null
+
+        val titleText = card.selectFirst(".mli-info h2, h2, h3, .title")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: link.attr("title").trim().takeIf { it.isNotBlank() }
+            ?: link.text().trim().takeIf { it.isNotBlank() }
+            ?: "Video"
+
+        val thumbRaw = card.selectFirst("img")?.let { img ->
+            img.attr("data-original").ifBlank {
+                img.attr("data-src").ifBlank { img.attr("src") }
+            }
+        } ?: card.attr("data-main-thumb").takeIf { it.isNotBlank() }
+
+        return SAnime.create().apply {
+            setUrlWithoutDomain(href)
+            title = titleText
+            thumbnail_url = resolveUrl(thumbRaw, origin)
+        }
+    }
+
+    // --- DETTAGLI & EPISODIO UNICO ---
 
     override fun animeDetailsParse(response: Response): SAnime {
         val doc = response.toDocument()
         val origin = response.request.url.toString().toHttpUrl().let { "${it.scheme}://${it.host}" }
 
-        val rawTitle = doc.selectFirst("div.mvic-desc h3, h1")?.text()?.trim()?.takeIf { it.isNotBlank() }
+        val titleText = doc.selectFirst("div.mvic-desc h3, h1")?.text()?.trim()?.takeIf { it.isNotBlank() }
             ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()?.takeIf { it.isNotBlank() }
             ?: "Video"
 
-        val desc = doc.selectFirst("div.mvic-desc div.desc")?.text()?.trim()?.takeIf { it.isNotBlank() }
+        val descText = doc.selectFirst("div.mvic-desc div.desc")?.text()?.trim()?.takeIf { it.isNotBlank() }
             ?: doc.selectFirst("meta[itemprop=description], meta[name=description]")?.attr("content")?.trim()
 
-        val rawThumb = extractBackgroundImage(doc.selectFirst("div.mvic-thumb")?.attr("style"))
+        val thumbRaw = extractBackgroundUrl(doc.selectFirst("div.mvic-thumb")?.attr("style"))
             ?: doc.selectFirst("meta[property=og:image], meta[itemprop=thumbnailUrl]")?.attr("content")
 
         return SAnime.create().apply {
-            title = rawTitle
-            description = desc
-            thumbnail_url = cleanThumbUrl(rawThumb, origin)
+            title = titleText
+            description = descText
+            thumbnail_url = resolveUrl(thumbRaw, origin)
         }
     }
 
-    // --- ESTRAZIONE HOSTER & STREAM (.m3u8) ---
+    override fun episodeListParse(response: Response): List<SEpisode> {
+        val doc = response.toDocument()
+        val pageUrl = response.request.url.toString()
+        val epName = doc.selectFirst("div.mvic-desc h3, h1")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("title")?.text()?.substringBefore(" - ")?.trim()?.takeIf { it.isNotBlank() }
+            ?: "Video"
+
+        return listOf(
+            SEpisode.create().apply {
+                setUrlWithoutDomain(pageUrl)
+                name = epName
+                episode_number = 1f
+            },
+        )
+    }
+
+    // --- HOSTER & STREAM ---
 
     override fun hosterListParse(response: Response): List<Hoster> {
         val pageUrl = response.request.url.toString()
@@ -190,43 +195,48 @@ abstract class PornHD3X : AnimeHttpSource() {
         val origin = "${httpUrl.scheme}://${httpUrl.host}"
         val doc = response.toDocument()
 
-        val episodeId = doc.selectFirst("input[type=hidden][value], #uuid[value], #list-eps a[episode-id]")
-            ?.attr("value")?.ifBlank {
-                doc.selectFirst("#list-eps a[episode-id]")?.attr("episode-id")
-            }?.trim()?.takeIf { it.isNotBlank() }
-            ?: Regex("""id:\s*["']([^"']+)["']""").find(doc.html())?.groupValues?.getOrNull(1)?.trim()
-            ?: return emptyList()
-
-        val serverButtons = doc.select("#list-eps a[onclick]")
+        val buttons = doc.select("a[episode-id], a[onclick*=loadEpisode]")
         val hosters = mutableListOf<Hoster>()
 
-        if (serverButtons.isNotEmpty()) {
-            serverButtons.forEachIndexed { idx, el ->
-                val onclick = el.attr("onclick")
-                val svMatch = Regex("""loadEpisode\(\s*(\d+)""").find(onclick)
-                val sv = svMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 8
-                val serverLabel = el.parent()?.parent()?.selectFirst(".les-title strong")?.text()?.trim()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: el.attr("title").takeIf { it.isNotBlank() }
-                    ?: "Server $sv (#${idx + 1})"
+        buttons.forEachIndexed { index, btn ->
+            val onclick = btn.attr("onclick")
+            val onclickMatch = Regex("""loadEpisode\(\s*(\d+)\s*,\s*["']?([^"')\s,]+)["']?\s*\)""")
+                .find(onclick)
 
-                val payload = JSONObject().apply {
-                    put("origin", origin)
-                    put("referer", pageUrl)
-                    put("episodeId", episodeId)
-                    put("server", sv)
-                }.toString()
-
-                hosters.add(Hoster(payload, serverLabel))
+            val epId = btn.attr("episode-id").trim().ifBlank {
+                onclickMatch?.groupValues?.getOrNull(2)?.trim().orEmpty()
             }
-        } else {
+            if (epId.isBlank()) return@forEachIndexed
+
+            val sv = btn.attr("data-sv").trim().toIntOrNull()
+                ?: onclickMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: 8
+
+            val label = btn.text().trim().takeIf { it.isNotBlank() }
+                ?: btn.attr("title").trim().takeIf { it.isNotBlank() }
+                ?: "Server $sv (#${index + 1})"
+
             val payload = JSONObject().apply {
                 put("origin", origin)
                 put("referer", pageUrl)
-                put("episodeId", episodeId)
-                put("server", 8)
+                put("episodeId", epId)
+                put("server", sv)
             }.toString()
-            hosters.add(Hoster(payload, "Server 8"))
+
+            hosters.add(Hoster(payload, label))
+        }
+
+        if (hosters.isEmpty()) {
+            val fallbackId = doc.selectFirst("[episode-id]")?.attr("episode-id")?.trim()
+            if (!fallbackId.isNullOrBlank()) {
+                val payload = JSONObject().apply {
+                    put("origin", origin)
+                    put("referer", pageUrl)
+                    put("episodeId", fallbackId)
+                    put("server", 8)
+                }.toString()
+                hosters.add(Hoster(payload, "Server 8"))
+            }
         }
 
         return hosters
@@ -235,160 +245,188 @@ abstract class PornHD3X : AnimeHttpSource() {
     override fun videoListRequest(hoster: Hoster): Request {
         val meta = runCatching { JSONObject(hoster.hosterUrl) }.getOrNull()
         val referer = meta?.optString("referer")?.takeIf { it.isNotBlank() } ?: "$siteUrl/"
-        return GET(referer, headers)
+        val reqHeaders = headersBuilder()
+            .set("Referer", referer)
+            .build()
+        return GET(referer, reqHeaders)
     }
 
     override fun videoListParse(response: Response, hoster: Hoster): List<Video> {
-        val rawBody = runCatching { response.body.string() }.getOrDefault("")
+        val pageHtml = runCatching { response.body.string() }.getOrDefault("")
         val meta = runCatching { JSONObject(hoster.hosterUrl) }.getOrNull()
         val origin = meta?.optString("origin")?.takeIf { it.isNotBlank() } ?: siteUrl
         val referer = meta?.optString("referer")?.takeIf { it.isNotBlank() } ?: "$origin/"
         val episodeId = meta?.optString("episodeId")?.takeIf { it.isNotBlank() }
         val server = meta?.optInt("server", 8) ?: 8
 
-        val ajaxHeadersBuilder = Headers.Builder()
-            .add("User-Agent", defaultUserAgent)
-            .add("Referer", referer)
-            .add("X-Requested-With", "XMLHttpRequest")
+        val ajaxHeaders = headersBuilder()
+            .set("Referer", referer)
+            .set("X-Requested-With", "XMLHttpRequest")
+            .build()
 
         if (episodeId != null && server in listOf(12, 13, 14, 15)) {
             val embedEndpoint = "$origin/ajax/load_embed/$episodeId"
-            val embedResp = client.newCall(GET(embedEndpoint, ajaxHeadersBuilder.build())).execute()
-            val embedBody = embedResp.body.string()
-            val embedUrl = runCatching {
-                JSONObject(embedBody).optString("embed_url").takeIf { it.isNotBlank() }
-            }.getOrNull() ?: Regex("""https?:\\?/\\?/[^\s"'<>\\]+""").find(embedBody)?.value?.replace("\\/", "/")
+            val embedJson = runCatching {
+                client.newCall(GET(embedEndpoint, ajaxHeaders)).execute().body.string()
+            }.getOrDefault("")
 
-            if (!embedUrl.isNullOrBlank()) {
-                return extractStreamsFromText(embedBody, embedUrl, ajaxHeadersBuilder.build())
+            val rawEmbedUrl = runCatching {
+                JSONObject(embedJson).optString("embed_url").takeIf { it.isNotBlank() }
+            }.getOrNull() ?: Regex("""https?:\\?/\\?/[^\s"'<>\\]+""")
+                .find(embedJson)
+                ?.value
+                ?.replace("\\/", "/")
+
+            val resolvedEmbedUrl = resolveUrl(rawEmbedUrl, origin)
+            if (!resolvedEmbedUrl.isNullOrBlank()) {
+                val embedPageHeaders = headersBuilder()
+                    .set("Referer", referer)
+                    .build()
+                val embedPageHtml = runCatching {
+                    client.newCall(GET(resolvedEmbedUrl, embedPageHeaders)).execute().body.string()
+                }.getOrDefault("")
+
+                val streams = extractMediaFromText(embedPageHtml, resolvedEmbedUrl, embedPageHeaders)
+                if (streams.isNotEmpty()) return streams
             }
         }
 
         if (episodeId != null) {
             val token = randomToken()
             val signature = md5("$episodeId$token$signSalt")
-            val cookieName = buildTokenCookieName(episodeId)
+            val cookieName = buildCookieName(episodeId)
             val sourcesUrl = "$origin/ajax/get_sources/$episodeId/$signature?count=1&mobile=true"
 
-            val sourcesHeaders = ajaxHeadersBuilder
-                .add("Cookie", "$cookieName=$token")
+            val sourcesHeaders = ajaxHeaders.newBuilder()
+                .set("Cookie", "$cookieName=$token")
                 .build()
 
-            val sourcesResp = client.newCall(GET(sourcesUrl, sourcesHeaders)).execute()
-            val sourcesBody = sourcesResp.body.string()
-            val videos = parsePlaylistResponse(sourcesBody, referer)
-            if (videos.isNotEmpty()) return videos
+            val sourcesJson = runCatching {
+                client.newCall(GET(sourcesUrl, sourcesHeaders)).execute().body.string()
+            }.getOrDefault("")
+
+            val playlistVideos = parsePlaylistJson(sourcesJson, referer)
+            if (playlistVideos.isNotEmpty()) return playlistVideos
         }
 
-        return extractStreamsFromText(rawBody, referer, ajaxHeadersBuilder.build())
+        return extractMediaFromText(pageHtml, referer, ajaxHeaders)
     }
 
-    private fun buildTokenCookieName(episodeId: String): String {
+    private fun buildCookieName(episodeId: String): String {
         val prefix = tokenSaltSource.substring(13, 37)
         val suffix = tokenSaltSource.substring(40, 64)
         return "$prefix$episodeId$suffix"
     }
 
-    private fun parsePlaylistResponse(jsonStr: String, referer: String): List<Video> {
-        val root = runCatching { JSONObject(jsonStr) }.getOrNull() ?: return emptyList()
-        val playlistRaw = root.opt("playlist") ?: return emptyList()
-        val videos = mutableListOf<Video>()
+    private fun parsePlaylistJson(rawJson: String, referer: String): List<Video> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        val playlist = root.opt("playlist") ?: return emptyList()
+        val results = mutableListOf<Video>()
 
-        val streamHeaders = Headers.Builder()
-            .add("User-Agent", defaultUserAgent)
-            .add("Referer", referer)
+        val streamHeaders = headersBuilder()
+            .set("Referer", referer)
             .build()
 
-        fun addStream(rawUrl: String, label: String) {
-            val cleanUrl = rawUrl.replace("\\/", "/").trim()
-            if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://") || cleanUrl.startsWith("//")) {
-                val fullUrl = if (cleanUrl.startsWith("//")) "https:$cleanUrl" else cleanUrl
-                val resolvedLabel = label.trim().ifBlank {
-                    if (fullUrl.contains(".m3u8", ignoreCase = true)) "HLS" else "MP4"
-                }
-                videos.add(Video(fullUrl, resolvedLabel, fullUrl, headers = streamHeaders))
+        fun addVideo(rawUrl: String, label: String) {
+            val cleaned = rawUrl.replace("\\/", "/").trim()
+            val resolved = resolveUrl(cleaned, siteUrl) ?: return
+            val quality = label.trim().ifBlank {
+                if (resolved.contains(".m3u8", ignoreCase = true)) "HLS" else "MP4"
             }
+            results.add(Video(resolved, quality, resolved, headers = streamHeaders))
         }
 
-        fun collectFromPlaylistItem(item: Any?, defaultLabel: String = "") {
-            when (item) {
+        fun walk(node: Any?, fallbackLabel: String = "") {
+            when (node) {
                 is String -> {
-                    val parsed = runCatching { JSONTokener(item).nextValue() }.getOrNull()
-                    if (parsed != null && parsed !== item) {
-                        collectFromPlaylistItem(parsed, defaultLabel)
+                    val parsed = runCatching { JSONTokener(node).nextValue() }.getOrNull()
+                    if (parsed != null && parsed !== node) {
+                        walk(parsed, fallbackLabel)
                     } else {
-                        addStream(item, defaultLabel)
+                        addVideo(node, fallbackLabel)
                     }
                 }
                 is JSONArray -> {
-                    for (i in 0 until item.length()) {
-                        collectFromPlaylistItem(item.opt(i), defaultLabel)
+                    for (i in 0 until node.length()) {
+                        walk(node.opt(i), fallbackLabel)
                     }
                 }
                 is JSONObject -> {
-                    val sourcesArr = item.optJSONArray("sources")
-                    if (sourcesArr != null) {
-                        for (i in 0 until sourcesArr.length()) {
-                            val srcObj = sourcesArr.opt(i)
-                            when (srcObj) {
+                    val sources = node.optJSONArray("sources")
+                    if (sources != null) {
+                        for (i in 0 until sources.length()) {
+                            when (val entry = sources.opt(i)) {
                                 is JSONObject -> {
-                                    val fileUrl = srcObj.optString("file")
-                                        .ifBlank { srcObj.optString("src") }
-                                        .ifBlank { srcObj.optString("url") }
-                                    val label = srcObj.optString("label")
-                                        .ifBlank { srcObj.optString("quality") }
-                                        .ifBlank { item.optString("label") }
-                                        .ifBlank { defaultLabel }
-                                    if (fileUrl.isNotBlank()) {
-                                        addStream(fileUrl, label)
-                                    }
+                                    val url = entry.optString("file")
+                                        .ifBlank { entry.optString("src") }
+                                        .ifBlank { entry.optString("url") }
+                                    val lbl = entry.optString("label")
+                                        .ifBlank { entry.optString("quality") }
+                                        .ifBlank { node.optString("label") }
+                                        .ifBlank { fallbackLabel }
+                                    if (url.isNotBlank()) addVideo(url, lbl)
                                 }
-                                is String -> addStream(srcObj, defaultLabel)
+                                is String -> addVideo(entry, fallbackLabel)
                             }
                         }
                     }
 
-                    val directUrl = item.optString("file")
-                        .ifBlank { item.optString("src") }
-                        .ifBlank { item.optString("url") }
-                    val label = item.optString("label")
-                        .ifBlank { item.optString("quality") }
-                        .ifBlank { defaultLabel }
-                    if (directUrl.isNotBlank()) {
-                        addStream(directUrl, label)
-                    }
+                    val direct = node.optString("file")
+                        .ifBlank { node.optString("src") }
+                        .ifBlank { node.optString("url") }
+                    val lbl = node.optString("label")
+                        .ifBlank { node.optString("quality") }
+                        .ifBlank { fallbackLabel }
+                    if (direct.isNotBlank()) addVideo(direct, lbl)
                 }
             }
         }
 
-        collectFromPlaylistItem(playlistRaw)
-        return videos.distinctBy { it.videoUrl }
+        walk(playlist)
+        return results.distinctBy { it.videoUrl }
     }
 
-    private fun extractStreamsFromText(text: String, referer: String, baseHeaders: Headers): List<Video> {
-        val regex = Regex("""https?:\\?/\\?/[^\s"'<>\\]+?\.(?:m3u8|mp4)[^\s"'<>\\]*""")
-        val matches = regex.findAll(text)
-            .map { it.value.replace("\\/", "/").let { u -> if (u.startsWith("//")) "https:$u" else u } }
-            .distinct()
-            .toList()
-
+    private fun extractMediaFromText(text: String, referer: String, baseHeaders: Headers): List<Video> {
         val streamHeaders = baseHeaders.newBuilder()
             .set("Referer", referer)
             .build()
 
-        return matches.map { url ->
-            val quality = if (url.contains(".m3u8", ignoreCase = true)) "HLS" else "MP4"
-            Video(url = url, quality = quality, videoUrl = url, headers = streamHeaders)
+        val mediaRegex = Regex("""https?:\\?/\\?/[^\s"'<>\\]+?\.(?:m3u8|mp4)[^\s"'<>\\]*""")
+        val found = mediaRegex.findAll(text)
+            .mapNotNull { match ->
+                val cleaned = match.value.replace("\\/", "/")
+                resolveUrl(cleaned, siteUrl)
+            }
+            .distinct()
+            .map { url ->
+                val quality = if (url.contains(".m3u8", ignoreCase = true)) "HLS" else "MP4"
+                Video(url = url, quality = quality, videoUrl = url, headers = streamHeaders)
+            }
+            .toList()
+
+        if (found.isNotEmpty()) return found
+
+        val iframeSrc = Jsoup.parse(text, referer)
+            .selectFirst("iframe[src], #iframe-embed[src]")
+            ?.attr("src")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { resolveUrl(it, siteUrl) }
+
+        return if (!iframeSrc.isNullOrBlank()) {
+            listOf(Video(url = iframeSrc, quality = "Embed", videoUrl = iframeSrc, headers = streamHeaders))
+        } else {
+            emptyList()
         }
     }
 
     private fun randomToken(): String {
-        val chars = "abcdefghijklmnopqrstuvwxyz0123456789"
-        return (1..6).map { chars.random() }.joinToString("")
+        val pool = "abcdefghijklmnopqrstuvwxyz0123456789"
+        return (1..6).map { pool.random() }.joinToString("")
     }
 
     private fun md5(input: String): String {
-        val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
+        val digest = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
 }
