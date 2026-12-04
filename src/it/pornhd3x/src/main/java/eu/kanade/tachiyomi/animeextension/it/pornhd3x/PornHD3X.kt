@@ -215,7 +215,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         return hosters
     }
 
-    override fun hosterVideoListRequest(hoster: Hoster): Request {
+    override fun videoListRequest(hoster: Hoster): Request {
         val meta = runCatching { JSONObject(hoster.hosterUrl) }.getOrNull()
         val referer = meta?.optString("referer")?.takeIf { it.isNotBlank() } ?: "$siteUrl/"
         return GET(referer, headers)
