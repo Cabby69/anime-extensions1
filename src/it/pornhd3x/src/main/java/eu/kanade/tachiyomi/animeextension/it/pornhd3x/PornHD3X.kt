@@ -306,6 +306,8 @@ abstract class PornHD3X : AnimeHttpSource() {
                 client.newCall(GET(embedEndpoint, ajaxHeaders)).execute().body.string()
             }.getOrDefault("")
 
+            Log.d(dbgTag, "load_embed url=$embedEndpoint len=${embedJson.length} raw=${embedJson.replace("\n", "\\n").take(300)}")
+
             val embedPlaylist = parsePlaylistJson(embedJson, referer, allowUnwanted = false)
             if (embedPlaylist.isNotEmpty()) return embedPlaylist
 
@@ -349,11 +351,22 @@ abstract class PornHD3X : AnimeHttpSource() {
                 existingCookies.filterNot { it.name == cookieName } + dynamicCookie,
             )
 
+            val cookieHeaderValue = (existingCookies.filterNot { it.name == cookieName } + dynamicCookie)
+                .joinToString("; ") { "${it.name}=${it.value}" }
+
+            val sourcesHeaders = ajaxHeaders.newBuilder()
+                .set("Cookie", cookieHeaderValue)
+                .build()
+
             val sourcesJson = runCatching {
-                client.newCall(GET(sourcesUrlStr, ajaxHeaders)).execute().body.string()
+                client.newCall(GET(sourcesUrlStr, sourcesHeaders)).execute().body.string()
             }.getOrDefault("")
 
-            Log.d(dbgTag, "get_sources url=$sourcesUrlStr jsonLen=${sourcesJson.length} body=${sourcesJson.take(300)}")
+            val escapedBody = sourcesJson.replace("\n", "\\n").replace("\r", "\\r")
+            Log.d(
+                dbgTag,
+                "get_sources url=$sourcesUrlStr token=$token sig=$signature cookie=$cookieName=$token len=${sourcesJson.length} raw='$escapedBody'",
+            )
 
             val playlistVideos = parsePlaylistJson(sourcesJson, referer, allowUnwanted = false)
             if (playlistVideos.isNotEmpty()) return playlistVideos
