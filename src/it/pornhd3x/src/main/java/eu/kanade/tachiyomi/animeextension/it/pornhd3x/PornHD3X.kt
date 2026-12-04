@@ -55,14 +55,6 @@ abstract class PornHD3X : AnimeHttpSource() {
 
     private fun isUnwantedMediaUrl(url: String): Boolean = unwantedMediaRegex.containsMatchIn(url)
 
-    private fun isHiddenElement(el: Element): Boolean {
-        val ownStyle = el.attr("style")
-        if (ownStyle.replace(" ", "").contains("display:none", ignoreCase = true)) return true
-        return el.parents().any { parent ->
-            parent.attr("style").replace(" ", "").contains("display:none", ignoreCase = true)
-        }
-    }
-
     private fun resolveUrl(raw: String?, origin: String): String? {
         val value = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
         return when {
@@ -212,10 +204,10 @@ abstract class PornHD3X : AnimeHttpSource() {
         val doc = response.toDocument()
         val rawHtml = doc.outerHtml()
 
-        val buttons = doc.select("a[episode-id], a[onclick*=loadEpisode], [data-episode-id], [data-id]")
-            .filterNot { isHiddenElement(it) }
+        val buttons = doc.select("a[episode-id], a[onclick*=loadEpisode]")
         Log.d(dbgTag, "hosterListParse url=$pageUrl buttonsFound=${buttons.size} htmlLen=${rawHtml.length}")
 
+        val seenKeys = mutableSetOf<String>()
         val hosters = mutableListOf<Hoster>()
 
         buttons.forEachIndexed { index, btn ->
@@ -223,15 +215,17 @@ abstract class PornHD3X : AnimeHttpSource() {
             val onclickMatch = Regex("""loadEpisode\(\s*(\d+)\s*,\s*["']?([^"')\s,]+)["']?\s*\)""")
                 .find(onclick)
 
-            val epId = btn.attr("episode-id").trim()
-                .ifBlank { btn.attr("data-episode-id").trim() }
-                .ifBlank { btn.attr("data-id").trim() }
-                .ifBlank { onclickMatch?.groupValues?.getOrNull(2)?.trim().orEmpty() }
+            val epId = btn.attr("episode-id").trim().ifBlank {
+                onclickMatch?.groupValues?.getOrNull(2)?.trim().orEmpty()
+            }
             if (epId.isBlank()) return@forEachIndexed
 
             val sv = btn.attr("data-sv").trim().toIntOrNull()
                 ?: onclickMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: 8
+
+            val dedupKey = "$epId:$sv"
+            if (!seenKeys.add(dedupKey)) return@forEachIndexed
 
             val serverBlockTitle = btn.parents()
                 .firstOrNull { it.hasClass("le-server") }
@@ -240,10 +234,13 @@ abstract class PornHD3X : AnimeHttpSource() {
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
 
-            val label = serverBlockTitle
-                ?: btn.text().trim().takeIf { it.isNotBlank() }
-                ?: btn.attr("title").trim().takeIf { it.isNotBlank() }
-                ?: "Server $sv (#${index + 1})"
+            val qualityText = btn.text().trim().takeIf { it.isNotBlank() }
+            val label = when {
+                serverBlockTitle != null && qualityText != null -> "$serverBlockTitle ($qualityText)"
+                serverBlockTitle != null -> serverBlockTitle
+                qualityText != null -> qualityText
+                else -> "Server $sv (#${index + 1})"
+            }
 
             val payload = JSONObject().apply {
                 put("origin", origin)
@@ -256,14 +253,13 @@ abstract class PornHD3X : AnimeHttpSource() {
         }
 
         if (hosters.isNotEmpty()) {
-            Log.d(dbgTag, "hosterListParse returning ${hosters.size} hosters")
+            Log.d(dbgTag, "hosterListParse returning ${hosters.size} unique hosters")
             return hosters
         }
 
-        val extractedId = Regex("""(?:get_sources|load_embed|embed)[/"'\s:=]+([A-Za-z0-9]{8,24})""")
+        val extractedId = Regex("""episode-id=["']([A-Za-z0-9_-]+)["']|loadEpisode\(\s*\d+\s*,\s*["']?([A-Za-z0-9_-]+)["']?\s*\)""")
             .find(rawHtml)
-            ?.groupValues
-            ?.getOrNull(1)
+            ?.let { m -> m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: m.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() } }
 
         Log.d(dbgTag, "hosterListParse fallback extractedId=$extractedId")
 
