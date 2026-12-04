@@ -9,6 +9,7 @@ import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.network.GET
 import keiyoushi.annotation.Source
+import okhttp3.Cookie
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -40,7 +41,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private val unwantedMediaRegex = Regex(
-        """(?i)(?:^|[^a-z0-9])(trailer|preview|sample|teaser|promo|banner)(?:[^a-z0-9]|$)""",
+        """(?i)(?:^|[^a-z0-9])(trailer|preview|sample|teaser|promo|banner|vidthumb)(?:[^a-z0-9]|$)""",
     )
 
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
@@ -281,7 +282,9 @@ abstract class PornHD3X : AnimeHttpSource() {
 
         val ajaxHeaders = headersBuilder()
             .set("Referer", referer)
+            .set("Origin", origin)
             .set("X-Requested-With", "XMLHttpRequest")
+            .set("Accept", "application/json, text/javascript, */*; q=0.01")
             .build()
 
         if (episodeId != null && server in listOf(12, 13, 14, 15)) {
@@ -290,7 +293,7 @@ abstract class PornHD3X : AnimeHttpSource() {
                 client.newCall(GET(embedEndpoint, ajaxHeaders)).execute().body.string()
             }.getOrDefault("")
 
-            val embedPlaylist = parsePlaylistJson(embedJson, referer, allowUnwanted = true)
+            val embedPlaylist = parsePlaylistJson(embedJson, referer, allowUnwanted = false)
             if (embedPlaylist.isNotEmpty()) return embedPlaylist
 
             val rawEmbedUrl = runCatching {
@@ -317,28 +320,38 @@ abstract class PornHD3X : AnimeHttpSource() {
         if (episodeId != null) {
             val token = randomToken()
             val signature = md5("$episodeId$token$signSalt")
-            val cookieName = buildCookieName(episodeId)
-            val sourcesUrl = "$origin/ajax/get_sources/$episodeId/$signature?count=1&mobile=true"
+            val cookieName = buildCookieName(episodeId, token)
+            val sourcesUrlStr = "$origin/ajax/get_sources/$episodeId/$signature?count=1&mobile=false"
+            val sourcesHttpUrl = sourcesUrlStr.toHttpUrl()
 
-            val sourcesHeaders = ajaxHeaders.newBuilder()
-                .set("Cookie", "$cookieName=$token")
+            // Registra il cookie dinamico nel CookieJar mantenendo quelli di sessione (es. ASP.NET_SessionId)
+            val existingCookies = client.cookieJar.loadForRequest(sourcesHttpUrl)
+            val dynamicCookie = Cookie.Builder()
+                .name(cookieName)
+                .value(token)
+                .domain(sourcesHttpUrl.host)
+                .path("/")
                 .build()
+            client.cookieJar.saveFromResponse(
+                sourcesHttpUrl,
+                existingCookies.filterNot { it.name == cookieName } + dynamicCookie,
+            )
 
             val sourcesJson = runCatching {
-                client.newCall(GET(sourcesUrl, sourcesHeaders)).execute().body.string()
+                client.newCall(GET(sourcesUrlStr, ajaxHeaders)).execute().body.string()
             }.getOrDefault("")
 
-            val playlistVideos = parsePlaylistJson(sourcesJson, referer, allowUnwanted = true)
+            val playlistVideos = parsePlaylistJson(sourcesJson, referer, allowUnwanted = false)
             if (playlistVideos.isNotEmpty()) return playlistVideos
         }
 
         return extractMediaFromText(pageHtml, referer, ajaxHeaders)
     }
 
-    private fun buildCookieName(episodeId: String): String {
+    private fun buildCookieName(episodeId: String, token: String): String {
         val prefix = tokenSaltSource.substring(13, 37)
         val suffix = tokenSaltSource.substring(40, 64)
-        return "$prefix$episodeId$suffix"
+        return "$prefix$episodeId$suffix$token"
     }
 
     private fun parsePlaylistJson(
