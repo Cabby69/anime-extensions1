@@ -1,5 +1,6 @@
 ﻿package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
+import android.util.Log
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
@@ -24,6 +25,8 @@ import java.security.MessageDigest
 
 @Source
 abstract class PornHD3X : AnimeHttpSource() {
+
+    private val dbgTag = "PornHD3X_DBG"
 
     private val siteUrl = "https://www9.pornhd3x.tv"
 
@@ -189,6 +192,8 @@ abstract class PornHD3X : AnimeHttpSource() {
             ?: doc.selectFirst("title")?.text()?.substringBefore(" - ")?.trim()?.takeIf { it.isNotBlank() }
             ?: "Video"
 
+        Log.d(dbgTag, "episodeListParse pageUrl=$pageUrl epName=$epName")
+
         return listOf(
             SEpisode.create().apply {
                 setUrlWithoutDomain(pageUrl)
@@ -209,6 +214,8 @@ abstract class PornHD3X : AnimeHttpSource() {
 
         val buttons = doc.select("a[episode-id], a[onclick*=loadEpisode], [data-episode-id], [data-id]")
             .filterNot { isHiddenElement(it) }
+        Log.d(dbgTag, "hosterListParse url=$pageUrl buttonsFound=${buttons.size} htmlLen=${rawHtml.length}")
+
         val hosters = mutableListOf<Hoster>()
 
         buttons.forEachIndexed { index, btn ->
@@ -248,12 +255,17 @@ abstract class PornHD3X : AnimeHttpSource() {
             hosters.add(Hoster(payload, label))
         }
 
-        if (hosters.isNotEmpty()) return hosters
+        if (hosters.isNotEmpty()) {
+            Log.d(dbgTag, "hosterListParse returning ${hosters.size} hosters")
+            return hosters
+        }
 
         val extractedId = Regex("""(?:get_sources|load_embed|embed)[/"'\s:=]+([A-Za-z0-9]{8,24})""")
             .find(rawHtml)
             ?.groupValues
             ?.getOrNull(1)
+
+        Log.d(dbgTag, "hosterListParse fallback extractedId=$extractedId")
 
         val fallbackPayload = JSONObject().apply {
             put("origin", origin)
@@ -268,6 +280,7 @@ abstract class PornHD3X : AnimeHttpSource() {
     override fun videoListRequest(hoster: Hoster): Request {
         val meta = runCatching { JSONObject(hoster.hosterUrl) }.getOrNull()
         val referer = meta?.optString("referer")?.takeIf { it.isNotBlank() } ?: "$siteUrl/"
+        Log.d(dbgTag, "videoListRequest hosterUrl=${hoster.hosterUrl}")
         val reqHeaders = headersBuilder()
             .set("Referer", referer)
             .build()
@@ -281,6 +294,8 @@ abstract class PornHD3X : AnimeHttpSource() {
         val referer = meta?.optString("referer")?.takeIf { it.isNotBlank() } ?: "$origin/"
         val episodeId = meta?.optString("episodeId")?.takeIf { it.isNotBlank() }
         val server = meta?.optInt("server", 8) ?: 8
+
+        Log.d(dbgTag, "videoListParse episodeId=$episodeId server=$server htmlLen=${pageHtml.length}")
 
         val ajaxHeaders = headersBuilder()
             .set("Referer", referer)
@@ -326,7 +341,6 @@ abstract class PornHD3X : AnimeHttpSource() {
             val sourcesUrlStr = "$origin/ajax/get_sources/$episodeId/$signature?count=1&mobile=false"
             val sourcesHttpUrl = sourcesUrlStr.toHttpUrl()
 
-            // Registra il cookie dinamico nel CookieJar mantenendo quelli di sessione (es. ASP.NET_SessionId)
             val existingCookies = client.cookieJar.loadForRequest(sourcesHttpUrl)
             val dynamicCookie = Cookie.Builder()
                 .name(cookieName)
@@ -342,6 +356,8 @@ abstract class PornHD3X : AnimeHttpSource() {
             val sourcesJson = runCatching {
                 client.newCall(GET(sourcesUrlStr, ajaxHeaders)).execute().body.string()
             }.getOrDefault("")
+
+            Log.d(dbgTag, "get_sources url=$sourcesUrlStr jsonLen=${sourcesJson.length} body=${sourcesJson.take(300)}")
 
             val playlistVideos = parsePlaylistJson(sourcesJson, referer, allowUnwanted = false)
             if (playlistVideos.isNotEmpty()) return playlistVideos
