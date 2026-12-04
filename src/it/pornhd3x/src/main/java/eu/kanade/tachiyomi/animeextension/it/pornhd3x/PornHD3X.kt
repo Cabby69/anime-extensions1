@@ -61,30 +61,44 @@ abstract class PornHD3X : AnimeHttpSource() {
         return match?.groupValues?.getOrNull(1)?.trim()
     }
 
-    private fun parseVideoPage(response: Response): AnimesPage {
+    private fun parseVideoPage(response: Response, searchQuery: String? = null): AnimesPage {
         val doc = response.toDocument()
         val origin = response.request.url.toString().toHttpUrl().let { "${it.scheme}://${it.host}" }
 
-        val elements = doc.select(".movies-list .ml-item, article.thumb-block.video-preview-item")
-        val entries = elements.map { element -> animeFromElement(element, origin) }
+        // Seleziona solo le card video (esclude eventuali link menu con classe ml-item)
+        val elements = doc.select("div.ml-item, .movies-list .ml-item, article.thumb-block.video-preview-item")
+            .filter { el -> el.selectFirst("a[href*=/movies/]") != null }
+
+        var entries = elements.map { element -> animeFromElement(element, origin) }
             .filter { it.url.isNotBlank() }
 
+        if (!searchQuery.isNullOrBlank()) {
+            val tokens = searchQuery.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+            val filtered = entries.filter { anime ->
+                val hay = anime.title.lowercase()
+                tokens.all { tok -> hay.contains(tok) }
+            }
+            if (filtered.isNotEmpty()) {
+                entries = filtered
+            }
+        }
+
         val hasNextPage = doc.selectFirst(
-            ".pagination a.next, .pagination li.active + li a, .pagination a:contains(Next), .pagination a:contains(»)",
+            ".pagination a[data-ci-pagination-page], .pagination a.next, .pagination li.active + li a, .pagination a:contains(Next), .pagination a:contains(»)",
         ) != null
 
         return AnimesPage(entries, hasNextPage)
     }
 
     private fun animeFromElement(element: Element, origin: String): SAnime = SAnime.create().apply {
-        val linkEl = element.selectFirst("a.ml-mask[href], a[href]")
+        val linkEl = element.selectFirst("a[href*=/movies/], a.ml-mask[href], a[href]")
         val absHref = linkEl?.attr("abs:href")?.takeIf { it.isNotBlank() }
             ?: linkEl?.attr("href")?.let { cleanThumbUrl(it, origin) }
             ?: ""
         setUrlWithoutDomain(absHref)
 
-        val rawTitle = linkEl?.attr("title")?.takeIf { it.isNotBlank() }
-            ?: element.selectFirst(".mli-info h2, h2, h3, .title")?.text()?.takeIf { it.isNotBlank() }
+        val rawTitle = element.selectFirst(".mli-info h2, h2, h3, .title")?.text()?.takeIf { it.isNotBlank() }
+            ?: linkEl?.attr("title")?.takeIf { it.isNotBlank() }
             ?: linkEl?.text()?.takeIf { it.isNotBlank() }
             ?: "Video"
         title = rawTitle.trim()
@@ -101,7 +115,7 @@ abstract class PornHD3X : AnimeHttpSource() {
     // --- CATALOGO / RICERCA ---
 
     override fun popularAnimeRequest(page: Int): Request {
-        val url = if (page <= 1) "$siteUrl/" else "$siteUrl/page/$page/"
+        val url = if (page <= 1) "$siteUrl/" else "$siteUrl/page-$page"
         return GET(url, headers)
     }
 
@@ -116,12 +130,15 @@ abstract class PornHD3X : AnimeHttpSource() {
         val url = if (page <= 1) {
             "$siteUrl/?s=$encoded"
         } else {
-            "$siteUrl/page/$page/?s=$encoded"
+            "$siteUrl/page-$page?s=$encoded"
         }
         return GET(url, headers)
     }
 
-    override fun searchAnimeParse(response: Response): AnimesPage = parseVideoPage(response)
+    override fun searchAnimeParse(response: Response): AnimesPage {
+        val query = response.request.url.queryParameter("s")
+        return parseVideoPage(response, query)
+    }
 
     override fun seasonListParse(response: Response): List<SAnime> = emptyList()
 
@@ -173,7 +190,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         val origin = "${httpUrl.scheme}://${httpUrl.host}"
         val doc = response.toDocument()
 
-        val episodeId = doc.selectFirst("#uuid[value], input[type=hidden][value], #list-eps a[episode-id]")
+        val episodeId = doc.selectFirst("input[type=hidden][value], #uuid[value], #list-eps a[episode-id]")
             ?.attr("value")?.ifBlank {
                 doc.selectFirst("#list-eps a[episode-id]")?.attr("episode-id")
             }?.trim()?.takeIf { it.isNotBlank() }
