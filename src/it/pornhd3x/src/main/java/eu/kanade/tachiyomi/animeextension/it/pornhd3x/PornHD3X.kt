@@ -39,11 +39,25 @@ abstract class PornHD3X : AnimeHttpSource() {
     private val defaultUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+    private val unwantedMediaRegex = Regex(
+        """(?i)(?:^|[^a-z0-9])(trailer|preview|sample|teaser|promo|banner)(?:[^a-z0-9]|$)""",
+    )
+
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
         .set("Referer", "$siteUrl/")
         .set("User-Agent", defaultUserAgent)
 
     private fun Response.toDocument(): Document = Jsoup.parse(body.string(), request.url.toString())
+
+    private fun isUnwantedMediaUrl(url: String): Boolean = unwantedMediaRegex.containsMatchIn(url)
+
+    private fun isHiddenElement(el: Element): Boolean {
+        val ownStyle = el.attr("style")
+        if (ownStyle.replace(" ", "").contains("display:none", ignoreCase = true)) return true
+        return el.parents().any { parent ->
+            parent.attr("style").replace(" ", "").contains("display:none", ignoreCase = true)
+        }
+    }
 
     private fun resolveUrl(raw: String?, origin: String): String? {
         val value = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -192,6 +206,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         val doc = response.toDocument()
 
         val buttons = doc.select("a[episode-id], a[onclick*=loadEpisode]")
+            .filterNot { isHiddenElement(it) }
         val hosters = mutableListOf<Hoster>()
 
         buttons.forEachIndexed { index, btn ->
@@ -208,7 +223,15 @@ abstract class PornHD3X : AnimeHttpSource() {
                 ?: onclickMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: 8
 
-            val label = btn.text().trim().takeIf { it.isNotBlank() }
+            val serverBlockTitle = btn.parents()
+                .firstOrNull { it.hasClass("le-server") }
+                ?.selectFirst(".les-title strong")
+                ?.text()
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+
+            val label = serverBlockTitle
+                ?: btn.text().trim().takeIf { it.isNotBlank() }
                 ?: btn.attr("title").trim().takeIf { it.isNotBlank() }
                 ?: "Server $sv (#${index + 1})"
 
@@ -223,7 +246,8 @@ abstract class PornHD3X : AnimeHttpSource() {
         }
 
         if (hosters.isEmpty()) {
-            val fallbackId = doc.selectFirst("[episode-id]")?.attr("episode-id")?.trim()
+            val fallbackEl = doc.selectFirst("[episode-id]")?.takeUnless { isHiddenElement(it) }
+            val fallbackId = fallbackEl?.attr("episode-id")?.trim()
             if (!fallbackId.isNullOrBlank()) {
                 val payload = JSONObject().apply {
                     put("origin", origin)
@@ -266,6 +290,9 @@ abstract class PornHD3X : AnimeHttpSource() {
                 client.newCall(GET(embedEndpoint, ajaxHeaders)).execute().body.string()
             }.getOrDefault("")
 
+            val embedPlaylist = parsePlaylistJson(embedJson, referer, allowUnwanted = true)
+            if (embedPlaylist.isNotEmpty()) return embedPlaylist
+
             val rawEmbedUrl = runCatching {
                 JSONObject(embedJson).optString("embed_url").takeIf { it.isNotBlank() }
             }.getOrNull() ?: Regex("""https?:\\?/\\?/[^\s"'<>\\]+""")
@@ -301,7 +328,7 @@ abstract class PornHD3X : AnimeHttpSource() {
                 client.newCall(GET(sourcesUrl, sourcesHeaders)).execute().body.string()
             }.getOrDefault("")
 
-            val playlistVideos = parsePlaylistJson(sourcesJson, referer)
+            val playlistVideos = parsePlaylistJson(sourcesJson, referer, allowUnwanted = true)
             if (playlistVideos.isNotEmpty()) return playlistVideos
         }
 
@@ -314,7 +341,11 @@ abstract class PornHD3X : AnimeHttpSource() {
         return "$prefix$episodeId$suffix"
     }
 
-    private fun parsePlaylistJson(rawJson: String, referer: String): List<Video> {
+    private fun parsePlaylistJson(
+        rawJson: String,
+        referer: String,
+        allowUnwanted: Boolean = false,
+    ): List<Video> {
         val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
         val playlist = root.opt("playlist") ?: return emptyList()
         val results = mutableListOf<Video>()
@@ -326,6 +357,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         fun addVideo(rawUrl: String, label: String) {
             val cleaned = rawUrl.replace("\\/", "/").trim()
             val resolved = resolveUrl(cleaned, siteUrl) ?: return
+            if (!allowUnwanted && isUnwantedMediaUrl(resolved)) return
             val quality = label.trim().ifBlank {
                 if (resolved.contains(".m3u8", ignoreCase = true)) "HLS" else "MP4"
             }
@@ -393,6 +425,7 @@ abstract class PornHD3X : AnimeHttpSource() {
                 val cleaned = match.value.replace("\\/", "/")
                 resolveUrl(cleaned, siteUrl)
             }
+            .filterNot { isUnwantedMediaUrl(it) }
             .distinct()
             .map { url ->
                 val quality = if (url.contains(".m3u8", ignoreCase = true)) "HLS" else "MP4"
@@ -408,6 +441,7 @@ abstract class PornHD3X : AnimeHttpSource() {
             ?.trim()
             ?.takeIf { it.isNotBlank() }
             ?.let { resolveUrl(it, siteUrl) }
+            ?.takeUnless { isUnwantedMediaUrl(it) }
 
         return if (!iframeSrc.isNullOrBlank()) {
             listOf(Video(url = iframeSrc, quality = "Embed", videoUrl = iframeSrc, headers = streamHeaders))
