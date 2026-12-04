@@ -205,8 +205,9 @@ abstract class PornHD3X : AnimeHttpSource() {
         val httpUrl = pageUrl.toHttpUrl()
         val origin = "${httpUrl.scheme}://${httpUrl.host}"
         val doc = response.toDocument()
+        val rawHtml = doc.outerHtml()
 
-        val buttons = doc.select("a[episode-id], a[onclick*=loadEpisode]")
+        val buttons = doc.select("a[episode-id], a[onclick*=loadEpisode], [data-episode-id], [data-id]")
             .filterNot { isHiddenElement(it) }
         val hosters = mutableListOf<Hoster>()
 
@@ -215,9 +216,10 @@ abstract class PornHD3X : AnimeHttpSource() {
             val onclickMatch = Regex("""loadEpisode\(\s*(\d+)\s*,\s*["']?([^"')\s,]+)["']?\s*\)""")
                 .find(onclick)
 
-            val epId = btn.attr("episode-id").trim().ifBlank {
-                onclickMatch?.groupValues?.getOrNull(2)?.trim().orEmpty()
-            }
+            val epId = btn.attr("episode-id").trim()
+                .ifBlank { btn.attr("data-episode-id").trim() }
+                .ifBlank { btn.attr("data-id").trim() }
+                .ifBlank { onclickMatch?.groupValues?.getOrNull(2)?.trim().orEmpty() }
             if (epId.isBlank()) return@forEachIndexed
 
             val sv = btn.attr("data-sv").trim().toIntOrNull()
@@ -246,21 +248,21 @@ abstract class PornHD3X : AnimeHttpSource() {
             hosters.add(Hoster(payload, label))
         }
 
-        if (hosters.isEmpty()) {
-            val fallbackEl = doc.selectFirst("[episode-id]")?.takeUnless { isHiddenElement(it) }
-            val fallbackId = fallbackEl?.attr("episode-id")?.trim()
-            if (!fallbackId.isNullOrBlank()) {
-                val payload = JSONObject().apply {
-                    put("origin", origin)
-                    put("referer", pageUrl)
-                    put("episodeId", fallbackId)
-                    put("server", 8)
-                }.toString()
-                hosters.add(Hoster(payload, "Server 8"))
-            }
-        }
+        if (hosters.isNotEmpty()) return hosters
 
-        return hosters
+        val extractedId = Regex("""(?:get_sources|load_embed|embed)[/"'\s:=]+([A-Za-z0-9]{8,24})""")
+            .find(rawHtml)
+            ?.groupValues
+            ?.getOrNull(1)
+
+        val fallbackPayload = JSONObject().apply {
+            put("origin", origin)
+            put("referer", pageUrl)
+            if (!extractedId.isNullOrBlank()) put("episodeId", extractedId)
+            put("server", 8)
+        }.toString()
+
+        return listOf(Hoster(fallbackPayload, "Stream"))
     }
 
     override fun videoListRequest(hoster: Hoster): Request {
