@@ -67,7 +67,7 @@ abstract class PornHD3X : AnimeHttpSource() {
             .filter { it.url.isNotBlank() }
 
         val hasNextPage = doc.selectFirst(
-            ".pagination a.next, .pagination li.active + li a, .pagination a:contains(Next), .pagination a:contains(»)"
+            ".pagination a.next, .pagination li.active + li a, .pagination a:contains(Next), .pagination a:contains(»)",
         ) != null
 
         return AnimesPage(entries, hasNextPage)
