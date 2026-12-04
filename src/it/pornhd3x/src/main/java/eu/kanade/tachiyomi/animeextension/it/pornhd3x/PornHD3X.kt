@@ -43,8 +43,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         .set("Referer", "$siteUrl/")
         .set("User-Agent", defaultUserAgent)
 
-    private fun Response.toDocument(): Document =
-        Jsoup.parse(body.string(), request.url.toString())
+    private fun Response.toDocument(): Document = Jsoup.parse(body.string(), request.url.toString())
 
     private fun resolveUrl(raw: String?, origin: String): String? {
         val value = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -72,14 +71,11 @@ abstract class PornHD3X : AnimeHttpSource() {
         return GET(url, headers)
     }
 
-    override fun popularAnimeParse(response: Response): AnimesPage =
-        parseCatalogPage(response)
+    override fun popularAnimeParse(response: Response): AnimesPage = parseCatalogPage(response)
 
-    override fun latestUpdatesRequest(page: Int): Request =
-        popularAnimeRequest(page)
+    override fun latestUpdatesRequest(page: Int): Request = popularAnimeRequest(page)
 
-    override fun latestUpdatesParse(response: Response): AnimesPage =
-        parseCatalogPage(response)
+    override fun latestUpdatesParse(response: Response): AnimesPage = parseCatalogPage(response)
 
     override fun searchAnimeRequest(page: Int, query: String, filters: AnimeFilterList): Request {
         val base = if (page <= 1) "$siteUrl/" else "$siteUrl/page-$page"
