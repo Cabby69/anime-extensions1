@@ -5,6 +5,7 @@ import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
@@ -14,6 +15,7 @@ import keiyoushi.annotation.Source
 import keiyoushi.utils.ParsedAnimeHttpLegacySource
 import keiyoushi.utils.getPreferencesLazy
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.Response
 import org.jsoup.nodes.Document
@@ -28,55 +30,122 @@ abstract class HentaiSaturn :
 
     private val preferences by getPreferencesLazy()
 
-    override fun popularAnimeSelector(): String = "div.col-md-2.float-left.hentai-img-box-col.hentai-padding-top"
-
-    override fun popularAnimeRequest(page: Int): Request = GET("$baseUrl/toplist")
-
-    private fun formatTitle(titlestring: String): String = titlestring.replace("(ITA) ITA", "Dub ITA").replace("(ITA)", "Dub ITA").replace("Sub ITA", "")
-
-    override fun popularAnimeFromElement(element: Element): SAnime {
+    private fun parseCardElement(element: Element): SAnime {
         val anime = SAnime.create()
-        anime.setUrlWithoutDomain(element.selectFirst("a")!!.attr("href"))
-        anime.title = formatTitle(element.selectFirst("a img.img-fluid.w-100.rounded.hentai-img")!!.attr("title"))
-        anime.thumbnail_url = element.selectFirst("a img.img-fluid.w-100.rounded.hentai-img")!!.attr("src")
+        val href = element.attr("href").trim()
+        anime.setUrlWithoutDomain(href)
+        val titleText = element.selectFirst("h3.hs-card__title")?.text()?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: element.selectFirst("div.hs-card__media img")?.attr("alt")?.trim().orEmpty()
+        anime.title = formatTitle(titleText)
+        val imgEl = element.selectFirst("div.hs-card__media img")
+        val thumb = imgEl?.attr("src")?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.startsWith("data:") }
+        anime.thumbnail_url = thumb
         return anime
     }
 
-    override fun popularAnimeNextPageSelector(): String = "li.page-item.active:not(li:last-child)"
+    private fun pageUrl(basePath: String, page: Int): String {
+        val url = "$baseUrl$basePath".toHttpUrl().newBuilder()
+        if (page > 1) {
+            url.setQueryParameter("page", page.toString())
+        }
+        return url.build().toString()
+    }
+
+    override fun popularAnimeSelector(): String = "main a.hs-card[href*=/hentai/]"
+
+    override fun popularAnimeRequest(page: Int): Request = GET(pageUrl("/toplist", page), headers)
+
+    private fun formatTitle(titlestring: String): String = titlestring
+        .replace("(ITA) ITA", "Dub ITA")
+        .replace("(ITA)", "Dub ITA")
+        .replace("Sub ITA", "")
+        .trim()
+
+    override fun popularAnimeFromElement(element: Element): SAnime = parseCardElement(element)
+
+    override fun popularAnimeNextPageSelector(): String = "a[rel=next], nav a:contains(›), nav a:contains(»)"
+
+    override fun latestUpdatesSelector(): String = "main a.hs-card[href*=/hentai/]"
+
+    override fun latestUpdatesFromElement(element: Element): SAnime = parseCardElement(element)
+
+    override fun latestUpdatesRequest(page: Int): Request = GET(pageUrl("/newest", page), headers)
+
+    override fun latestUpdatesNextPageSelector(): String = "a[rel=next], nav a:contains(›), nav a:contains(»)"
+
+    override fun searchAnimeParse(response: Response): AnimesPage {
+        val document = response.asJsoup()
+        val cards = document.select(searchAnimeSelector())
+        val animes = cards.map { searchAnimeFromElement(it) }
+            .distinctBy { it.url }
+            .filter { it.title.isNotEmpty() }
+        val hasNext = document.selectFirst(searchAnimeNextPageSelector()) != null
+        return AnimesPage(animes, hasNext)
+    }
+
+    override fun searchAnimeFromElement(element: Element): SAnime = parseCardElement(element)
+
+    override fun searchAnimeNextPageSelector(): String = "a[rel=next], nav a:contains(›), nav a:contains(»)"
+
+    override fun searchAnimeSelector(): String = "main a.hs-card[href*=/hentai/]"
+
+    override fun searchAnimeRequest(page: Int, query: String, filters: AnimeFilterList): Request {
+        val builder = "$baseUrl/filter".toHttpUrl().newBuilder()
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isNotEmpty()) {
+            builder.setQueryParameter("key", trimmedQuery)
+        }
+        if (page > 1) {
+            builder.setQueryParameter("page", page.toString())
+        }
+        applyFilters(builder, filters)
+        return GET(builder.build().toString(), headers)
+    }
 
     override fun episodeListParse(response: Response): List<SEpisode> {
         val document = response.asJsoup()
-        return document.select(episodeListSelector()).map { episodeFromElement(it) }.reversed()
-    }
-
-    override fun episodeListSelector() = "div.btn-group.episodes-button.episodi-link-button"
-
-    override fun episodeFromElement(element: Element): SEpisode {
-        val episode = SEpisode.create()
-        episode.setUrlWithoutDomain(element.selectFirst("a.btn.btn-dark.mb-1.bottone-ep")!!.attr("href"))
-        val epText = element.selectFirst("a.btn.btn-dark.mb-1.bottone-ep")!!.text()
-        val epNumber = epText.substringAfter("Episodio ")
-        if (epNumber.contains("-", true)) {
-            episode.episode_number = epNumber.substringBefore("-").toFloat()
-        } else {
-            episode.episode_number = epNumber.toFloat()
+        val tiles = document.select(episodeListSelector())
+        if (tiles.isNotEmpty()) {
+            return tiles.mapNotNull { element ->
+                val href = element.attr("href").trim()
+                if (href.isEmpty()) return@mapNotNull null
+                val episode = SEpisode.create()
+                episode.setUrlWithoutDomain(href)
+                val titleAttr = element.attr("title").trim()
+                val epLabel = titleAttr.ifEmpty {
+                    val rawNum = element.ownText().trim().ifEmpty { element.text().trim() }
+                    if (rawNum.startsWith("Episodio", ignoreCase = true)) rawNum else "Episodio $rawNum"
+                }
+                episode.name = epLabel
+                val epNumStr = epLabel.substringAfter("Episodio ", "").trim()
+                episode.episode_number = epNumStr.substringBefore("-").toFloatOrNull() ?: 1f
+                episode
+            }.distinctBy { it.url }.reversed()
         }
-        episode.name = epText
-        return episode
+        return emptyList()
     }
+
+    override fun episodeListSelector() = "a.ep-tile[href*=/episode/]"
+
+    override fun episodeFromElement(element: Element): SEpisode = throw UnsupportedOperationException()
 
     override fun videoListParse(response: Response): List<Video> {
         val document = response.asJsoup()
-        val standardVideos = videosFromElement(document)
-        val videoList = mutableListOf<Video>()
-        videoList.addAll(standardVideos)
-        return videoList
+        val playHref = document.selectFirst("a.ept-btn--play[href]")?.attr("href")?.trim()
+        val watchDoc = if (!playHref.isNullOrEmpty()) {
+            val watchUrl = if (playHref.startsWith("http")) playHref else baseUrl + playHref
+            client.newCall(GET(watchUrl, headers)).execute().asJsoup()
+        } else {
+            document
+        }
+        return videosFromElement(watchDoc)
     }
 
     override fun videoListRequest(episode: SEpisode): Request {
-        val episodePage = client.newCall(GET(baseUrl + episode.url)).execute().asJsoup()
-        val watchUrl = episodePage.select("a[href*=/watch]").attr("href")
-        return GET("$watchUrl&s=alt")
+        val url = if (episode.url.startsWith("http")) episode.url else baseUrl + episode.url
+        return GET(url, headers)
     }
 
     override fun videoListSelector() = throw UnsupportedOperationException()
@@ -84,26 +153,87 @@ abstract class HentaiSaturn :
     override fun videoFromElement(element: Element) = throw UnsupportedOperationException()
 
     private fun videosFromElement(document: Document): List<Video> {
-        val url = if (document.html().contains("jwplayer(")) {
-            document.html().substringAfter("file: \"").substringBefore("\"")
-        } else {
-            document.select("source").attr("src")
+        val referer = document.location().ifEmpty { baseUrl }
+        val videoHeaders = Headers.headersOf("Referer", referer)
+        val iframeSrc = document.selectFirst("iframe#watch-iframe[src]")?.attr("src")?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: document.select("iframe[src]").map { it.attr("src").trim() }
+                .firstOrNull { src ->
+                    src.isNotEmpty() &&
+                        !src.contains("a-ads.com", ignoreCase = true) &&
+                        !src.contains("pubadx", ignoreCase = true)
+                }
+
+        if (!iframeSrc.isNullOrEmpty()) {
+            val fullIframeUrl = if (iframeSrc.startsWith("//")) {
+                "https:$iframeSrc"
+            } else if (iframeSrc.startsWith("/")) {
+                baseUrl + iframeSrc
+            } else {
+                iframeSrc
+            }
+            val embedDoc = runCatching {
+                client.newCall(GET(fullIframeUrl, videoHeaders)).execute().asJsoup()
+            }.getOrNull()
+
+            if (embedDoc != null) {
+                val extractedFromEmbed = extractStreamVideos(embedDoc, fullIframeUrl)
+                if (extractedFromEmbed.isNotEmpty()) {
+                    return extractedFromEmbed
+                }
+            }
+
+            return listOf(
+                Video(
+                    videoUrl = fullIframeUrl,
+                    videoTitle = "Player HentaiSaturn",
+                    headers = videoHeaders,
+                ),
+            )
         }
-        val referer = document.location()
-        return if (url.endsWith("playlist.m3u8")) {
-            val playlist = client.newCall(GET(url)).execute().body.string()
+
+        return extractStreamVideos(document, referer)
+    }
+
+    private fun extractStreamVideos(document: Document, referer: String): List<Video> {
+        val videoHeaders = Headers.headersOf("Referer", referer)
+        val html = document.html()
+        val directSrc = document.selectFirst("video source[src], video[src], source[src]")
+            ?.attr("src")?.trim()?.takeIf { it.isNotEmpty() }
+        val url = directSrc ?: when {
+            html.contains("jwplayer(") -> html.substringAfter("file: \"", "").substringBefore("\"", "")
+            else -> Regex("""https?://[^\s"'<>]+\.m3u8[^\s"'<>]*""")
+                .find(html)?.value.orEmpty()
+        }
+        if (url.isEmpty()) return emptyList()
+
+        return if (url.contains(".m3u8")) {
+            val playlist = runCatching {
+                client.newCall(GET(url, videoHeaders)).execute().body.string()
+            }.getOrDefault("")
             val linkRegex = """(?<=\n)./.+""".toRegex()
             val qualityRegex = """(?<=RESOLUTION=)\d+x\d+""".toRegex()
             val qualities = qualityRegex.findAll(playlist).map {
                 it.value.substringAfter('x') + "p"
             }.toList()
             val videoLinks = linkRegex.findAll(playlist).map {
-                url.substringBefore("playlist.m3u8") + it.value.substringAfter("./")
+                url.substringBeforeLast("/") + "/" + it.value.removePrefix("./")
             }.toList()
-            videoLinks.mapIndexed { i, link ->
-                Video(
-                    videoUrl = link,
-                    videoTitle = qualities[i],
+            if (videoLinks.isNotEmpty() && videoLinks.size == qualities.size) {
+                videoLinks.mapIndexed { i, link ->
+                    Video(
+                        videoUrl = link,
+                        videoTitle = qualities[i],
+                        headers = videoHeaders,
+                    )
+                }
+            } else {
+                listOf(
+                    Video(
+                        videoUrl = url,
+                        videoTitle = "HLS",
+                        headers = videoHeaders,
+                    ),
                 )
             }
         } else {
@@ -111,7 +241,7 @@ abstract class HentaiSaturn :
                 Video(
                     videoUrl = url,
                     videoTitle = "Qualità predefinita",
-                    headers = Headers.headersOf("Referer", referer),
+                    headers = videoHeaders,
                 ),
             )
         }
@@ -132,277 +262,104 @@ abstract class HentaiSaturn :
         return qualityList
     }
 
-    override fun searchAnimeFromElement(element: Element): SAnime {
-        val anime = SAnime.create()
-        if (filterSearch) {
-            // filter search
-            anime.setUrlWithoutDomain(element.selectFirst("div.card.mb-4.shadow-sm a")!!.attr("href"))
-            anime.title = formatTitle(element.selectFirst("div.card.mb-4.shadow-sm a")!!.attr("title"))
-            anime.thumbnail_url = element.selectFirst("div.card.mb-4.shadow-sm a img.new-hentai")!!.attr("src")
-        } else {
-            // word search
-            anime.setUrlWithoutDomain(element.selectFirst("a.thumb.image-wrapper")!!.attr("href"))
-            anime.title = formatTitle(element.selectFirst("a.thumb.image-wrapper img.rounded.copertina-archivio")!!.attr("alt"))
-            anime.thumbnail_url = element.select("a.thumb.image-wrapper img.rounded.copertina-archivio").attr("src")
-        }
-        return anime
-    }
-
-    override fun searchAnimeNextPageSelector(): String = "li.page-item.active:not(li:last-child)"
-
-    private var filterSearch = false
-
-    override fun searchAnimeSelector(): String = if (filterSearch) {
-        "div.hentai-card-newhentai.main-hentai-card" // filter search
-    } else {
-        "div.item-archivio" // regular search
-    }
-
-    override fun searchAnimeRequest(page: Int, query: String, filters: AnimeFilterList): Request {
-        val parameters = getSearchParameters(filters)
-        return if (parameters.isEmpty()) {
-            filterSearch = false
-            GET("$baseUrl/hentailist?search=$query") // regular search
-        } else {
-            filterSearch = true
-            GET("$baseUrl/filter?$parameters&page=$page") // with filters
-        }
-    }
-
     override fun animeDetailsParse(document: Document): SAnime {
         val anime = SAnime.create()
-        anime.title = formatTitle(document.select("div.container.hentai-title-as.mb-3.w-100 b").text())
-        val tempDetails = document.select("div.container.shadow.rounded.bg-dark-as-box.mb-3.p-3.w-100.text-white").text()
-        val indexA = tempDetails.indexOf("Stato:")
-        anime.author = tempDetails.substring(7, indexA).trim()
-        val indexS1 = tempDetails.indexOf("Stato:") + 6
-        val indexS2 = tempDetails.indexOf("Data di uscita:")
-        anime.status = parseStatus(tempDetails.substring(indexS1, indexS2).trim())
-        anime.genre = document.select("div.container.shadow.rounded.bg-dark-as-box.mb-3.p-3.w-100 a.badge.badge-dark.generi-as.mb-1").joinToString { it.text() }
-        anime.thumbnail_url = document.selectFirst("img.img-fluid.cover-anime.rounded")!!.attr("src")
-        val alterTitle = formatTitle(document.selectFirst("div.box-trasparente-alternativo.rounded")!!.text()).replace("Dub ITA", "").trim()
-        val description1 = document.selectFirst("div#trama div#shown-trama")?.ownText()
-        val description2 = document.selectFirst("div#full-trama.d-none")?.ownText()
-        when {
-            description1 == null -> {
-                anime.description = description2
-            }
+        val mainTitle = document.selectFirst("h1")?.text()?.trim().orEmpty()
+        anime.title = formatTitle(mainTitle)
+        anime.thumbnail_url = document.selectFirst("div.hs-dposter img[src]")
+            ?.attr("src")?.trim()?.takeIf { it.isNotEmpty() }
 
-            description2 == null -> {
-                anime.description = description1
-            }
-
-            description1.length > description2.length -> {
-                anime.description = description1
-            }
-
-            else -> {
-                anime.description = description2
-            }
+        val metaTexts = document.select("div.hs-meta-row span.hs-hero-meta")
+            .map { it.text().trim() }
+            .filter { it.isNotEmpty() }
+        val statusText = metaTexts.firstOrNull {
+            it.contains("In corso", ignoreCase = true) ||
+                it.contains("Finito", ignoreCase = true) ||
+                it.contains("Completato", ignoreCase = true)
         }
-        if (!anime.title.contains(alterTitle, true)) {
-            anime.description = anime.description + "\n\nTitolo Alternativo: " + alterTitle
+        if (statusText != null) {
+            anime.status = parseStatus(statusText)
         }
+
+        val genres = document.select("a.hs-chip[href*=/filter?categories=]")
+            .map { it.text().trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (genres.isNotEmpty()) {
+            anime.genre = genres.joinToString()
+        }
+
+        val storyText = document.select("h2.hs-section-title")
+            .firstOrNull { it.text().contains("Trama", ignoreCase = true) }
+            ?.nextElementSibling()
+            ?.text()?.trim()
+            .orEmpty()
+
+        val altTitle = document.selectFirst("p.mt-1.text-sm.text-base-content/55")
+            ?.text()?.trim().orEmpty()
+
+        anime.description = buildString {
+            if (storyText.isNotEmpty()) {
+                append(storyText)
+            }
+            if (altTitle.isNotEmpty() && !anime.title.contains(altTitle, ignoreCase = true)) {
+                if (isNotEmpty()) append("\n\n")
+                append("Titolo Alternativo: ").append(altTitle)
+            }
+        }.ifEmpty { null }
+
         return anime
     }
 
     private fun parseStatus(statusString: String): Int = when {
-        statusString.contains("In corso") -> {
-            SAnime.ONGOING
-        }
-
-        statusString.contains("Finito") -> {
-            SAnime.COMPLETED
-        }
-
-        else -> {
-            SAnime.UNKNOWN
-        }
+        statusString.contains("In corso", ignoreCase = true) -> SAnime.ONGOING
+        statusString.contains("Finito", ignoreCase = true) ||
+            statusString.contains("Completato", ignoreCase = true) -> SAnime.COMPLETED
+        else -> SAnime.UNKNOWN
     }
-
-    override fun latestUpdatesSelector(): String = "div.card.mb-4.shadow-sm"
-
-    override fun latestUpdatesFromElement(element: Element): SAnime {
-        val anime = SAnime.create()
-        anime.setUrlWithoutDomain(element.selectFirst("a")!!.attr("href"))
-        anime.title = formatTitle(element.selectFirst("a")!!.attr("title"))
-        anime.thumbnail_url = element.selectFirst("a img.new-hentai")!!.attr("src")
-        return anime
-    }
-    override fun latestUpdatesRequest(page: Int): Request = GET("$baseUrl/newest?page=$page")
-
-    override fun latestUpdatesNextPageSelector(): String = "li.page-item.active:not(li:last-child)"
 
     // Filters
-    internal class Genre(val id: String) : AnimeFilter.CheckBox(id)
+    internal class Genre(val id: String, name: String) : AnimeFilter.CheckBox(name)
     private class GenreList(genres: List<Genre>) : AnimeFilter.Group<Genre>("Generi", genres)
     private fun getGenres() = listOf(
-        Genre("3D"),
-        Genre("Ahegao"),
-        Genre("Anal"),
-        Genre("BDSM"),
-        Genre("Big Boobs"),
-        Genre("Blow Job"),
-        Genre("Bondage"),
-        Genre("Boob Job"),
-        Genre("Censored"),
-        Genre("Comedy"),
-        Genre("Cosplay"),
-        Genre("Creampie"),
-        Genre("Dark Skin"),
-        Genre("Erotic Game"),
-        Genre("Facial"),
-        Genre("Fantasy"),
-        Genre("Filmed"),
-        Genre("Foot Job"),
-        Genre("Futanari"),
-        Genre("Gangbang"),
-        Genre("Glasses"),
-        Genre("Hand Job"),
-        Genre("Harem"),
-        Genre("HD"),
-        Genre("Horror"),
-        Genre("Incest"),
-        Genre("Inflation"),
-        Genre("Lactation"),
-        Genre("Loli"),
-        Genre("Maid"),
-        Genre("Masturbation"),
-        Genre("Milf"),
-        Genre("Mind Break"),
-        Genre("Mind Control"),
-        Genre("Monster"),
-        Genre("NTR"),
-        Genre("Nurse"),
-        Genre("Orgy"),
-        Genre("Plot"),
-        Genre("POV"),
-        Genre("Pregnant"),
-        Genre("Public Sex"),
-        Genre("Rape"),
-        Genre("Reverse Rape"),
-        Genre("Rimjob"),
-        Genre("Scat"),
-        Genre("School Girl"),
-        Genre("Shota"),
-        Genre("Softcore"),
-        Genre("Swimsuit"),
-        Genre("Teacher"),
-        Genre("Tentacle"),
-        Genre("Threesome"),
-        Genre("Toys"),
-        Genre("Trap"),
-        Genre("Tsundere"),
-        Genre("Ugly Bastard"),
-        Genre("Uncensored"),
-        Genre("Vanilla"),
-        Genre("Virgin"),
-        Genre("Watersports"),
-        Genre("X-Ray"),
-        Genre("Yaoi"),
-        Genre("Yuri"),
-    )
-
-    internal class Year(val id: String) : AnimeFilter.CheckBox(id)
-    private class YearList(years: List<Year>) : AnimeFilter.Group<Year>("Anno di Uscita", years)
-    private fun getYears() = listOf(
-        Year("1996"),
-        Year("1997"),
-        Year("1999"),
-        Year("2000"),
-        Year("2001"),
-        Year("2002"),
-        Year("2003"),
-        Year("2004"),
-        Year("2005"),
-        Year("2006"),
-        Year("2007"),
-        Year("2008"),
-        Year("2009"),
-        Year("2010"),
-        Year("2011"),
-        Year("2012"),
-        Year("2013"),
-        Year("2014"),
-        Year("2015"),
-        Year("2016"),
-        Year("2017"),
-        Year("2018"),
-        Year("2019"),
-        Year("2020"),
-        Year("2021"),
-    )
-
-    internal class State(val id: String, name: String) : AnimeFilter.CheckBox(name)
-    private class StateList(states: List<State>) : AnimeFilter.Group<State>("Stato", states)
-    private fun getStates() = listOf(
-        State("0", "In corso"),
-        State("1", "Finito"),
-        State("2", "Non rilasciato"),
-        State("3", "Droppato"),
-    )
-
-    internal class Lang(val id: String, name: String) : AnimeFilter.CheckBox(name)
-    private class LangList(langs: List<Lang>) : AnimeFilter.Group<Lang>("Lingua", langs)
-    private fun getLangs() = listOf(
-        Lang("0", "Subbato"),
-        Lang("1", "Doppiato"),
+        Genre("3", "Anal"),
+        Genre("5", "Big Boobs"),
+        Genre("6", "Blow Job"),
+        Genre("9", "Censored"),
+        Genre("12", "Creampie"),
+        Genre("15", "Fantasy"),
+        Genre("21", "Hand Job"),
+        Genre("26", "Incest"),
+        Genre("29", "Lactation"),
+        Genre("40", "Plot"),
+        Genre("43", "Public Sex"),
+        Genre("49", "School Girl"),
+        Genre("51", "Shota"),
+        Genre("56", "Threesome"),
+        Genre("65", "X-Ray"),
     )
 
     override fun getFilterList(): AnimeFilterList = AnimeFilterList(
-        AnimeFilter.Header("Ricerca per titolo ignora i filtri e viceversa"),
         GenreList(getGenres()),
-        YearList(getYears()),
-        StateList(getStates()),
-        LangList(getLangs()),
     )
 
-    private fun getSearchParameters(filters: AnimeFilterList): String {
-        var totalstring = ""
-        var variantgenre = 0
-        var variantstate = 0
-        var variantyear = 0
+    private fun applyFilters(
+        builder: okhttp3.HttpUrl.Builder,
+        filters: AnimeFilterList,
+    ) {
+        val selectedGenreIds = mutableListOf<String>()
         filters.forEach { filter ->
-            when (filter) {
-                is GenreList -> { // ---Genre
-                    filter.state.forEach { Genre ->
-                        if (Genre.state) {
-                            totalstring = totalstring + "&categories%5B" + variantgenre.toString() + "%5D=" + Genre.id
-                            variantgenre++
-                        }
+            if (filter is GenreList) {
+                filter.state.forEach { genre ->
+                    if (genre.state) {
+                        selectedGenreIds.add(genre.id)
                     }
                 }
-
-                is YearList -> { // ---Year
-                    filter.state.forEach { Year ->
-                        if (Year.state) {
-                            totalstring = totalstring + "&years%5B" + variantyear.toString() + "%5D=" + Year.id
-                            variantyear++
-                        }
-                    }
-                }
-
-                is StateList -> { // ---State
-                    filter.state.forEach { State ->
-                        if (State.state) {
-                            totalstring = totalstring + "&states%5B" + variantstate.toString() + "%5D=" + State.id
-                            variantstate++
-                        }
-                    }
-                }
-
-                is LangList -> { // ---Lang
-                    filter.state.forEach { Lang ->
-                        if (Lang.state) {
-                            totalstring = totalstring + "&language%5B0%5D=" + Lang.id
-                        }
-                    }
-                }
-
-                else -> {}
             }
         }
-        return totalstring
+        if (selectedGenreIds.isNotEmpty()) {
+            builder.setQueryParameter("categories", selectedGenreIds.joinToString(","))
+        }
     }
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
