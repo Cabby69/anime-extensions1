@@ -94,6 +94,7 @@ abstract class NewPornAds : AnimeHttpSource() {
             setUrlWithoutDomain(href)
             title = titleText
             thumbnail_url = resolveUrl(thumbRaw, origin)
+            genre = tagsList.joinToString(`, `).takeIf { it.isNotBlank() }
         }
     }
 
@@ -146,6 +147,7 @@ abstract class NewPornAds : AnimeHttpSource() {
             title = titleText
             description = descText
             thumbnail_url = resolveUrl(thumbRaw, origin)
+            genre = tagsList.joinToString(`, `).takeIf { it.isNotBlank() }
         }
     }
 
