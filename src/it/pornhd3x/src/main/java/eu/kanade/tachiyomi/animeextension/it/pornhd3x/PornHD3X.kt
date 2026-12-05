@@ -300,6 +300,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         val ajaxHeaders = headersBuilder()
             .set("Referer", referer)
             .set("Origin", origin)
+            .set("User-Agent", defaultUserAgent)
             .set("X-Requested-With", "XMLHttpRequest")
             .set("Accept", "application/json, text/javascript, */*; q=0.01")
             .build()
@@ -312,7 +313,7 @@ abstract class PornHD3X : AnimeHttpSource() {
 
             Log.d(dbgTag, "load_embed url=$embedEndpoint len=${embedJson.length} raw=${embedJson.replace("\n", "\\n").take(300)}")
 
-            val embedPlaylist = parsePlaylistJson(embedJson, referer, allowUnwanted = false)
+            val embedPlaylist = parsePlaylistJson(embedJson, referer, origin, allowUnwanted = false)
             if (embedPlaylist.isNotEmpty()) return embedPlaylist
 
             val rawEmbedUrl = runCatching {
@@ -326,6 +327,7 @@ abstract class PornHD3X : AnimeHttpSource() {
             if (!resolvedEmbedUrl.isNullOrBlank()) {
                 val embedPageHeaders = headersBuilder()
                     .set("Referer", referer)
+                    .set("User-Agent", defaultUserAgent)
                     .build()
                 val embedPageHtml = runCatching {
                     client.newCall(GET(resolvedEmbedUrl, embedPageHeaders)).execute().body.string()
@@ -372,7 +374,7 @@ abstract class PornHD3X : AnimeHttpSource() {
                 "get_sources url=$sourcesUrlStr token=$token sig=$signature cookie=$cookieName=$token len=${sourcesJson.length} raw='$escapedBody'",
             )
 
-            val playlistVideos = parsePlaylistJson(sourcesJson, referer, allowUnwanted = false)
+            val playlistVideos = parsePlaylistJson(sourcesJson, referer, origin, allowUnwanted = false)
             if (playlistVideos.isNotEmpty()) return playlistVideos
         }
 
@@ -388,6 +390,7 @@ abstract class PornHD3X : AnimeHttpSource() {
     private fun parsePlaylistJson(
         rawJson: String,
         referer: String,
+        origin: String,
         allowUnwanted: Boolean = false,
     ): List<Video> {
         val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
@@ -396,6 +399,8 @@ abstract class PornHD3X : AnimeHttpSource() {
 
         val streamHeaders = headersBuilder()
             .set("Referer", referer)
+            .set("Origin", origin)
+            .set("User-Agent", defaultUserAgent)
             .build()
 
         fun addVideo(rawUrl: String, label: String) {
@@ -461,6 +466,7 @@ abstract class PornHD3X : AnimeHttpSource() {
     private fun extractMediaFromText(text: String, referer: String, baseHeaders: Headers): List<Video> {
         val streamHeaders = baseHeaders.newBuilder()
             .set("Referer", referer)
+            .set("User-Agent", defaultUserAgent)
             .build()
 
         val mediaRegex = Regex("""https?:\\?/\\?/[^\s"'<>\\]+?\.(?:m3u8|mp4)[^\s"'<>\\]*""")
