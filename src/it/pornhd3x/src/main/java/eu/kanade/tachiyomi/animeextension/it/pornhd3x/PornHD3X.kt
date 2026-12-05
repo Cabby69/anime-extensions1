@@ -339,7 +339,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         if (episodeId != null) {
             val token = randomToken()
             val signature = md5("$episodeId$token$signSalt")
-            val cookieName = buildCookieName(episodeId, token)
+            val cookieName = buildCookieName(episodeId)
             val sourcesUrlStr = "$origin/ajax/get_sources/$episodeId/$signature?count=1&mobile=false"
             val sourcesHttpUrl = sourcesUrlStr.toHttpUrl()
 
@@ -379,10 +379,10 @@ abstract class PornHD3X : AnimeHttpSource() {
         return extractMediaFromText(pageHtml, referer, ajaxHeaders)
     }
 
-    private fun buildCookieName(episodeId: String, token: String): String {
+    private fun buildCookieName(episodeId: String): String {
         val prefix = tokenSaltSource.substring(13, 37)
         val suffix = tokenSaltSource.substring(40, 64)
-        return "$prefix$episodeId$suffix$token"
+        return "$prefix$episodeId$suffix"
     }
 
     private fun parsePlaylistJson(
