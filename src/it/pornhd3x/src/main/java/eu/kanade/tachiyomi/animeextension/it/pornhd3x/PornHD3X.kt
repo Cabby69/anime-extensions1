@@ -1,4 +1,4 @@
-﻿package eu.kanade.tachiyomi.animeextension.it.pornhd3x
+package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
@@ -18,6 +18,8 @@ import org.jsoup.nodes.Element
 
 @Source
 abstract class PornHD3X : AnimeHttpSource() {
+
+    override val name: String = "Okxxx"
 
     private val siteUrl = "https://okxxx.cam"
 

@@ -1,4 +1,4 @@
-﻿package eu.kanade.tachiyomi.animeextension.it.newpornads
+package eu.kanade.tachiyomi.animeextension.it.newpornads
 
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
@@ -19,6 +19,8 @@ import org.jsoup.nodes.Element
 
 @Source
 abstract class NewPornAds : AnimeHttpSource() {
+
+    override val name: String = "NewPornAds"
 
     private val siteUrl = "https://new-porn-ads.com"
 
