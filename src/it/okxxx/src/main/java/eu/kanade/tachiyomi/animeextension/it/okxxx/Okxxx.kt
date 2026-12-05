@@ -59,13 +59,16 @@ abstract class Okxxx : AnimeHttpSource() {
     // --- CATALOGO / RICERCA ---
 
     override fun popularAnimeRequest(page: Int): Request {
-        val url = if (page <= 1) "$siteUrl/" else "$siteUrl/page/$page/"
+        val url = if (page <= 1) "$siteUrl/category/cheating/" else "$siteUrl/category/cheating/page/$page/"
         return GET(url, headers)
     }
 
     override fun popularAnimeParse(response: Response): AnimesPage = parseVideoPage(response)
 
-    override fun latestUpdatesRequest(page: Int): Request = popularAnimeRequest(page)
+    override fun latestUpdatesRequest(page: Int): Request {
+        val url = if (page <= 1) "$siteUrl/" else "$siteUrl/page/$page/"
+        return GET(url, headers)
+    }
 
     override fun latestUpdatesParse(response: Response): AnimesPage = parseVideoPage(response)
 

@@ -52,7 +52,7 @@ abstract class NewPornAds : AnimeHttpSource() {
         val doc = response.toDocument()
         val origin = response.request.url.toString().toHttpUrl().let { "${it.scheme}://${it.host}" }
 
-        val cards = doc.select("article[itemtype*=VideoObject], article.post, div.video-item, div.thumb-block, div.ml-item")
+        val cards = doc.select("article.video-preview-item, article[itemtype*=VideoObject], article.post, div.video-item, div.thumb-block, div.ml-item")
             .filter { it.selectFirst("a[href]") != null }
 
         var items = cards.mapNotNull { card -> animeFromCard(card, origin) }
@@ -74,21 +74,22 @@ abstract class NewPornAds : AnimeHttpSource() {
     }
 
     private fun animeFromCard(card: Element, origin: String): SAnime? {
-        val link = card.selectFirst("a[href]") ?: return null
-        val href = link.attr("abs:href").takeIf { it.isNotBlank() }
-            ?: resolveUrl(link.attr("href"), origin)
+        val mainLink = card.selectFirst("a[data-title][href], a[href]") ?: return null
+
+        val href = mainLink.attr("abs:href").takeIf { it.isNotBlank() }
+            ?: resolveUrl(mainLink.attr("href"), origin)
             ?: return null
 
-        val img = card.selectFirst("img.video-main-thumb, img")
-        val titleText = img?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
-            ?: link.attr("title").trim().takeIf { it.isNotBlank() }
-            ?: card.selectFirst("h1, h2, h3, .title, .entry-title")?.text()?.trim()?.takeIf { it.isNotBlank() }
-            ?: link.text().trim().takeIf { it.isNotBlank() }
+        val img = card.selectFirst(".post-thumbnail img, img.video-main-thumb, img")
+        val titleText = mainLink.attr("data-title").trim().takeIf { it.isNotBlank() }
+            ?: card.selectFirst("header.entry-header span, header.entry-header, .title a, .entry-title a, h2 a, h3 a, .title, .entry-title")
+                ?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: mainLink.attr("title").trim().takeIf { it.isNotBlank() }
             ?: "Video"
 
         val thumbRaw = card.attr("data-main-thumb").takeIf { it.isNotBlank() }
             ?: img?.let {
-                it.attr("src").ifBlank { it.attr("data-src").ifBlank { it.attr("data-original") } }
+                it.attr("data-src").ifBlank { it.attr("src").ifBlank { it.attr("data-original") } }
             }
 
         return SAnime.create().apply {
@@ -99,13 +100,17 @@ abstract class NewPornAds : AnimeHttpSource() {
     }
 
     override fun popularAnimeRequest(page: Int): Request {
-        val url = if (page <= 1) "$siteUrl/?filter=latest" else "$siteUrl/page/$page/?filter=latest"
+        val currentPage = if (page <= 1) 1 else page
+        val url = "$siteUrl/page/$currentPage/?s=cheating"
         return GET(url, headers)
     }
 
     override fun popularAnimeParse(response: Response): AnimesPage = parseCatalog(response)
 
-    override fun latestUpdatesRequest(page: Int): Request = popularAnimeRequest(page)
+    override fun latestUpdatesRequest(page: Int): Request {
+        val url = if (page <= 1) "$siteUrl/?filter=latest" else "$siteUrl/page/$page/?filter=latest"
+        return GET(url, headers)
+    }
 
     override fun latestUpdatesParse(response: Response): AnimesPage = parseCatalog(response)
 
@@ -129,10 +134,9 @@ abstract class NewPornAds : AnimeHttpSource() {
         val doc = response.toDocument()
         val origin = response.request.url.toString().toHttpUrl().let { "${it.scheme}://${it.host}" }
 
-        val titleText = doc.selectFirst("meta[itemprop=name]")?.attr("content")?.trim()?.takeIf { it.isNotBlank() }
-            ?: doc.selectFirst("h1.entry-title, h1, meta[property=og:title]")?.let { el ->
-                if (el.tagName() == "meta") el.attr("content") else el.text()
-            }?.trim()?.takeIf { it.isNotBlank() }
+        val titleText = doc.selectFirst("h1.entry-title, h1, meta[itemprop=name], meta[property=og:title]")?.let { el ->
+            if (el.tagName() == "meta") el.attr("content") else el.text()
+        }?.trim()?.takeIf { it.isNotBlank() }
             ?: "Video"
 
         val descText = doc.selectFirst("meta[itemprop=description], meta[name=description]")
@@ -143,11 +147,21 @@ abstract class NewPornAds : AnimeHttpSource() {
             ?.attr("content")
             ?.trim()
 
-        val tagsList = doc.select("div.tags div.tags-list a.label")
-            .mapNotNull { el ->
-                el.attr("title").trim().ifBlank { el.text().trim() }.takeIf { it.isNotBlank() }
-            }
-            .distinct()
+        val linkTags = doc.select(
+            "#video-tabs a, .tags-list a, div.tags a, div.video-tags a, a[href*='/tag/'], a[href*='/category/']",
+        ).mapNotNull { el ->
+            val raw = el.attr("title").trim().ifBlank { el.text().trim() }
+            raw.takeIf { it.isNotBlank() && !it.equals("Next", ignoreCase = true) }
+        }
+
+        val articleCategories = doc.selectFirst("article[id^=post-]")
+            ?.classNames()
+            ?.filter { it.startsWith("category-") }
+            ?.map { it.removePrefix("category-").replace("-", " ").trim() }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+
+        val tagsList = (linkTags + articleCategories).distinct()
 
         return SAnime.create().apply {
             title = titleText
@@ -160,8 +174,9 @@ abstract class NewPornAds : AnimeHttpSource() {
     override fun episodeListParse(response: Response): List<SEpisode> {
         val doc = response.toDocument()
         val pageUrl = response.request.url.toString()
-        val epName = doc.selectFirst("meta[itemprop=name]")?.attr("content")?.trim()?.takeIf { it.isNotBlank() }
-            ?: doc.selectFirst("h1.entry-title, h1")?.text()?.trim()?.takeIf { it.isNotBlank() }
+        val epName = doc.selectFirst("h1.entry-title, h1, meta[itemprop=name]")?.let { el ->
+            if (el.tagName() == "meta") el.attr("content") else el.text()
+        }?.trim()?.takeIf { it.isNotBlank() }
             ?: "Video"
         return listOf(
             SEpisode.create().apply {
