@@ -5,8 +5,8 @@ plugins {
 }
 
 yuzono {
-    name = "okxxx"
-    versionCode = 4
+    name = "OKxxx"
+    versionCode = 5
     contentWarning = ContentWarning.NSFW
     libVersion = "16"
 

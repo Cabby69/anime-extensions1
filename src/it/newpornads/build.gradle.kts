@@ -5,8 +5,8 @@ plugins {
 }
 
 yuzono {
-    name = "newpornads"
-    versionCode = 4
+    name = "NewPornAds"
+    versionCode = 5
     contentWarning = ContentWarning.NSFW
     libVersion = "16"
 
