@@ -5,7 +5,7 @@ plugins {
 }
 
 yuzono {
-    name = "pornhd3x"
+    name = "newpornads"
     versionCode = 1
     contentWarning = ContentWarning.NSFW
     libVersion = "16"

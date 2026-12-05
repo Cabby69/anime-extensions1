@@ -1,4 +1,4 @@
-package eu.kanade.tachiyomi.animeextension.it.pornhd3x
+package eu.kanade.tachiyomi.animeextension.it.okxxx
 
 import okhttp3.Cookie
 import okhttp3.Interceptor

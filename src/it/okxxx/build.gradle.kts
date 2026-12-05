@@ -1,11 +1,11 @@
-﻿import io.github.keiyoushi.gradle.api.ContentWarning
+import io.github.keiyoushi.gradle.api.ContentWarning
 
 plugins {
     alias(kei.plugins.extension)
 }
 
 yuzono {
-    name = "pornhd3x"
+    name = "okxxx"
     versionCode = 3
     contentWarning = ContentWarning.NSFW
     libVersion = "16"
