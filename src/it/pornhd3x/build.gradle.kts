@@ -13,7 +13,6 @@ yuzono {
     source {
         lang = "it"
         baseUrl = "https://okxxx.cam"
-
     }
 }
 

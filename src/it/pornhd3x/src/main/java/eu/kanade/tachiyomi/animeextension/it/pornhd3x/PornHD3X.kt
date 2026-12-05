@@ -25,9 +25,9 @@ abstract class PornHD3X : AnimeHttpSource() {
 
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
         .add("Referer", "$siteUrl/")
-		
+
     private fun Response.toDocument(): Document = Jsoup.parse(body.string(), request.url.toString())
-	
+
 	private fun parseVideoPage(response: Response): AnimesPage {
         val doc = response.toDocument()
         val elements = doc.select("article.thumb-block.video-preview-item")
@@ -35,7 +35,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         val hasNextPage = doc.selectFirst(".pagination a.next, .pagination a:contains(Next), .pagination a:contains(Last)") != null
         return AnimesPage(entries, hasNextPage)
     }
-	
+
 	private fun animeFromElement(element: Element): SAnime = SAnime.create().apply {
         val linkEl = element.selectFirst("a[href]")
         setUrlWithoutDomain(linkEl?.attr("abs:href") ?: "")
@@ -52,7 +52,7 @@ abstract class PornHD3X : AnimeHttpSource() {
             }
         thumbnail_url = thumb?.trim()
     }
-	
+
 	  // --- CATALOGO / RICERCA ---
 
     override fun popularAnimeRequest(page: Int): Request {
@@ -63,8 +63,8 @@ abstract class PornHD3X : AnimeHttpSource() {
     override fun popularAnimeParse(response: Response): AnimesPage = parseVideoPage(response)
 
     override fun latestUpdatesRequest(page: Int): Request = popularAnimeRequest(page)
-	
-	
+
+
     override fun latestUpdatesParse(response: Response): AnimesPage = parseVideoPage(response)
 
     override fun searchAnimeRequest(page: Int, query: String, filters: AnimeFilterList): Request {
@@ -76,7 +76,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         }
         return GET(url, headers)
     }
-	
+
 	override fun searchAnimeParse(response: Response): AnimesPage = parseVideoPage(response)
 
     override fun seasonListParse(response: Response): List<SAnime> = emptyList()
@@ -93,7 +93,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         }
         return listOf(episode)
     }
-	
+
 	override fun animeDetailsParse(response: Response): SAnime {
         val doc = response.toDocument()
         return SAnime.create().apply {
@@ -104,7 +104,7 @@ abstract class PornHD3X : AnimeHttpSource() {
     }
 
     // --- ESTRAZIONE HOSTER & STREAM (.m3u8) ---
-	
+
 	override fun hosterListParse(response: Response): List<Hoster> {
         val doc = response.toDocument()
         val embedUrl = doc.selectFirst("meta[itemprop=embedUrl]")?.attr("content")?.trim()
