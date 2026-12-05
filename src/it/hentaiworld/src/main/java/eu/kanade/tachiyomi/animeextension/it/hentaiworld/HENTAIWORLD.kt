@@ -429,84 +429,16 @@ class HENTAIWORLD(
         filters.forEach { filter ->
             when (filter) {
                 is GenreList -> {
-                    filter.state.forEach { Genre ->
-                        if (Genre.state) {
-                            totalstring += if (Genre.id == "and") {
+                    filter.state.forEach { genre ->
+                        if (genre.state) {
+                            totalstring += if (genre.id == "and") {
                                 "&genre_mode=and"
                             } else {
-                                "&genre=" + Genre.id
+                                "&genre=" + genre.id
                             }
                         }
                     }
                 }
-
-                is SeasonList -> {
-                    filter.state.forEach { Season ->
-                        if (Season.state) {
-                            totalstring += "&season=" + Season.id
-                        }
-                    }
-                }
-
-                is YearList -> {
-                    filter.state.forEach { Year ->
-                        if (Year.state) {
-                            totalstring += "&year=" + Year.id
-                        }
-                    }
-                }
-
-                is TypeList -> {
-                    filter.state.forEach { Type ->
-                        if (Type.state) {
-                            totalstring += "&type=" + Type.id
-                        }
-                    }
-                }
-
-                is StateList -> {
-                    filter.state.forEach { State ->
-                        if (State.state) {
-                            totalstring += "&status=" + State.id
-                        }
-                    }
-                }
-
-                is Studio -> {
-                    if (filter.state.isNotEmpty()) {
-                        val studios = filter.state.split(",").toTypedArray()
-                        for (x in studios.indices) {
-                            totalstring += "&studio=" + studios[x]
-                        }
-                    }
-                }
-
-                is SubList -> {
-                    filter.state.forEach { Sub ->
-                        if (Sub.state) {
-                            totalstring += "&dub=" + Sub.id
-                        }
-                    }
-                }
-
-                is AudioList -> {
-                    filter.state.forEach { Audio ->
-                        if (Audio.state) {
-                            totalstring += "&language=" + Audio.id
-                        }
-                    }
-                }
-
-                is OrderFilter -> {
-                    if (filter.values[filter.state] == "Standard") totalstring += "&sort=0"
-                    if (filter.values[filter.state] == "Ultime Aggiunte") totalstring += "&sort=1"
-                    if (filter.values[filter.state] == "Lista A-Z") totalstring += "&sort=2"
-                    if (filter.values[filter.state] == "Lista Z-A") totalstring += "&sort=3"
-                    if (filter.values[filter.state] == "Più Vecchi") totalstring += "&sort=4"
-                    if (filter.values[filter.state] == "Più Recenti") totalstring += "&sort=5"
-                    if (filter.values[filter.state] == "Più Visti") totalstring += "&sort=6"
-                }
-
                 else -> {}
             }
         }
@@ -515,15 +447,6 @@ class HENTAIWORLD(
 
     override fun getFilterList(): AnimeFilterList = AnimeFilterList(
         GenreList(getGenres()),
-        SeasonList(getSeasons()),
-        YearList(getYears()),
-        TypeList(getTypes()),
-        StateList(getStates()),
-        AnimeFilter.Header("Usa la virgola per separare i diversi studio"),
-        Studio("", "Studio"),
-        SubList(getSubs()),
-        AudioList(getAudios()),
-        OrderFilter(),
     )
 
     // Preferences
