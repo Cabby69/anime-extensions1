@@ -66,9 +66,10 @@ abstract class NewPornAds : AnimeHttpSource() {
             if (filtered.isNotEmpty()) items = filtered
         }
 
-        val hasNext = doc.selectFirst(
-            ".pagination a.next, .pagination li.active + li a, .pagination a[href*='/page/'], a[rel=next]",
-        ) != null
+        val hasNext = doc.select(".pagination a, a[rel=next]").any { link ->
+            link.attr("rel").equals("next", ignoreCase = true) ||
+                link.text().trim().equals("Next", ignoreCase = true)
+        }
         return AnimesPage(items, hasNext)
     }
 
@@ -94,12 +95,11 @@ abstract class NewPornAds : AnimeHttpSource() {
             setUrlWithoutDomain(href)
             title = titleText
             thumbnail_url = resolveUrl(thumbRaw, origin)
-            genre = tagsList.joinToString(`, `).takeIf { it.isNotBlank() }
         }
     }
 
     override fun popularAnimeRequest(page: Int): Request {
-        val url = if (page <= 1) "$siteUrl/" else "$siteUrl/page/$page/?filter=latest"
+        val url = if (page <= 1) "$siteUrl/?filter=latest" else "$siteUrl/page/$page/?filter=latest"
         return GET(url, headers)
     }
 
@@ -143,11 +143,17 @@ abstract class NewPornAds : AnimeHttpSource() {
             ?.attr("content")
             ?.trim()
 
+        val tagsList = doc.select("div.tags div.tags-list a.label")
+            .mapNotNull { el ->
+                el.attr("title").trim().ifBlank { el.text().trim() }.takeIf { it.isNotBlank() }
+            }
+            .distinct()
+
         return SAnime.create().apply {
             title = titleText
             description = descText
             thumbnail_url = resolveUrl(thumbRaw, origin)
-            genre = tagsList.joinToString(`, `).takeIf { it.isNotBlank() }
+            genre = tagsList.joinToString(", ").takeIf { it.isNotBlank() }
         }
     }
 
