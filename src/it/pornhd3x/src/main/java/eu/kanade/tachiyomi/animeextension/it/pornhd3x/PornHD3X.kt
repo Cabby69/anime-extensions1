@@ -1,4 +1,4 @@
-﻿﻿package eu.kanade.tachiyomi.animeextension.it.pornhd3x
+﻿package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
@@ -28,7 +28,7 @@ abstract class PornHD3X : AnimeHttpSource() {
 
     private fun Response.toDocument(): Document = Jsoup.parse(body.string(), request.url.toString())
 
-	private fun parseVideoPage(response: Response): AnimesPage {
+    private fun parseVideoPage(response: Response): AnimesPage {
         val doc = response.toDocument()
         val elements = doc.select("article.thumb-block.video-preview-item")
         val entries = elements.map { element -> animeFromElement(element) }
@@ -36,7 +36,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         return AnimesPage(entries, hasNextPage)
     }
 
-	private fun animeFromElement(element: Element): SAnime = SAnime.create().apply {
+    private fun animeFromElement(element: Element): SAnime = SAnime.create().apply {
         val linkEl = element.selectFirst("a[href]")
         setUrlWithoutDomain(linkEl?.attr("abs:href") ?: "")
 
@@ -53,7 +53,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         thumbnail_url = thumb?.trim()
     }
 
-	  // --- CATALOGO / RICERCA ---
+    // --- CATALOGO / RICERCA ---
 
     override fun popularAnimeRequest(page: Int): Request {
         val url = if (page <= 1) "$siteUrl/" else "$siteUrl/page/$page/"
@@ -63,7 +63,6 @@ abstract class PornHD3X : AnimeHttpSource() {
     override fun popularAnimeParse(response: Response): AnimesPage = parseVideoPage(response)
 
     override fun latestUpdatesRequest(page: Int): Request = popularAnimeRequest(page)
-
 
     override fun latestUpdatesParse(response: Response): AnimesPage = parseVideoPage(response)
 
@@ -77,14 +76,14 @@ abstract class PornHD3X : AnimeHttpSource() {
         return GET(url, headers)
     }
 
-	override fun searchAnimeParse(response: Response): AnimesPage = parseVideoPage(response)
+    override fun searchAnimeParse(response: Response): AnimesPage = parseVideoPage(response)
 
     override fun seasonListParse(response: Response): List<SAnime> = emptyList()
 
     // --- "EPISODIO" UNICO (PAGINA VIDEO) ---
 
     override fun episodeListParse(response: Response): List<SEpisode> {
-	       val doc = response.toDocument()
+        val doc = response.toDocument()
         val videoUrl = response.request.url.toString()
         val episode = SEpisode.create().apply {
             setUrlWithoutDomain(videoUrl)
@@ -94,7 +93,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         return listOf(episode)
     }
 
-	override fun animeDetailsParse(response: Response): SAnime {
+    override fun animeDetailsParse(response: Response): SAnime {
         val doc = response.toDocument()
         return SAnime.create().apply {
             title = doc.selectFirst("h1")?.text()?.trim() ?: "Video"
@@ -105,7 +104,7 @@ abstract class PornHD3X : AnimeHttpSource() {
 
     // --- ESTRAZIONE HOSTER & STREAM (.m3u8) ---
 
-	override fun hosterListParse(response: Response): List<Hoster> {
+    override fun hosterListParse(response: Response): List<Hoster> {
         val doc = response.toDocument()
         val embedUrl = doc.selectFirst("meta[itemprop=embedUrl]")?.attr("content")?.trim()
             ?.takeIf { it.isNotBlank() }
@@ -114,7 +113,15 @@ abstract class PornHD3X : AnimeHttpSource() {
 
         return listOf(Hoster(embedUrl, "VidoDown"))
     }
-	override fun videoListParse(response: Response, hoster: Hoster): List<Video> {
+
+    override fun videoListRequest(hoster: Hoster): Request {
+        val embedHeaders = headersBuilder()
+            .set("Referer", "$siteUrl/")
+            .build()
+        return GET(hoster.hosterUrl, embedHeaders)
+    }
+
+    override fun videoListParse(response: Response, hoster: Hoster): List<Video> {
         val embedHtml = response.body.string()
         val m3u8Regex = Regex("""https?:\\?/\\?/[^\s"'<>\\]+?\.m3u8[^\s"'<>\\]*""")
         val rawMatch = m3u8Regex.find(embedHtml)?.value ?: return emptyList()
