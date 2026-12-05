@@ -38,6 +38,7 @@ abstract class PornHD3X : AnimeHttpSource() {
     private val tokenSaltSource =
         "n1sqcua67bcq9826avrbi6m49vd7shxkn985mhodk06twz87wwxtp3dqiicks2dfyud213k6ygiomq01s94e4tr9v0k887bkyud213k6ygiomq01s94e4tr9v0k887bkqocxzw39esdyfhvtkpzq9n4e7at4kc6k8sxom08bl4dukp16h09oplu7zov4m5f8"
 
+    // Verifica se il backend di www9.pornhd3x.tv usa "98126avrbi6m49vd7shxkn985" o "198126avrbi6m49vd7shxkn985"
     private val signSalt = "98126avrbi6m49vd7shxkn985"
 
     private val defaultUserAgent =
@@ -308,12 +309,12 @@ abstract class PornHD3X : AnimeHttpSource() {
         if (episodeId != null && server in listOf(12, 13, 14, 15)) {
             val embedEndpoint = "$origin/ajax/load_embed/$episodeId"
             val embedJson = runCatching {
-                client.newCall(GET(embedEndpoint, ajaxHeaders)).execute().body.string()
+                client.newCall(GET(embedEndpoint, ajaxHeaders)).execute().use { it.body.string() }
             }.getOrDefault("")
 
-            Log.d(dbgTag, "load_embed url=$embedEndpoint len=${embedJson.length} raw=${embedJson.replace("\n", "\\n").take(300)}")
+            Log.d(dbgTag, "load_embed url=$embedEndpoint len=${embedJson.length}")
 
-            val embedPlaylist = parsePlaylistJson(embedJson, referer, allowUnwanted = false)
+            val embedPlaylist = parsePlaylistJson(embedJson, referer, origin, allowUnwanted = false)
             if (embedPlaylist.isNotEmpty()) return embedPlaylist
 
             val rawEmbedUrl = runCatching {
@@ -330,10 +331,10 @@ abstract class PornHD3X : AnimeHttpSource() {
                     .set("User-Agent", defaultUserAgent)
                     .build()
                 val embedPageHtml = runCatching {
-                    client.newCall(GET(resolvedEmbedUrl, embedPageHeaders)).execute().body.string()
+                    client.newCall(GET(resolvedEmbedUrl, embedPageHeaders)).execute().use { it.body.string() }
                 }.getOrDefault("")
 
-                val streams = extractMediaFromText(embedPageHtml, resolvedEmbedUrl, embedPageHeaders)
+                val streams = extractMediaFromText(embedPageHtml, resolvedEmbedUrl, origin, embedPageHeaders)
                 if (streams.isNotEmpty()) return streams
             }
         }
@@ -357,28 +358,20 @@ abstract class PornHD3X : AnimeHttpSource() {
                 existingCookies.filterNot { it.name == cookieName } + dynamicCookie,
             )
 
-            val cookieHeaderValue = (existingCookies.filterNot { it.name == cookieName } + dynamicCookie)
-                .joinToString("; ") { "${it.name}=${it.value}" }
-
-            val sourcesHeaders = ajaxHeaders.newBuilder()
-                .set("Cookie", cookieHeaderValue)
-                .build()
-
             val sourcesJson = runCatching {
-                client.newCall(GET(sourcesUrlStr, sourcesHeaders)).execute().body.string()
+                client.newCall(GET(sourcesUrlStr, ajaxHeaders)).execute().use { it.body.string() }
             }.getOrDefault("")
 
-            val escapedBody = sourcesJson.replace("\n", "\\n").replace("\r", "\\r")
             Log.d(
                 dbgTag,
-                "get_sources url=$sourcesUrlStr token=$token sig=$signature cookie=$cookieName=$token len=${sourcesJson.length} raw='$escapedBody'",
+                "get_sources url=$sourcesUrlStr token=$token sig=$signature cookie=$cookieName=$token len=${sourcesJson.length}",
             )
 
-            val playlistVideos = parsePlaylistJson(sourcesJson, referer, allowUnwanted = false)
+            val playlistVideos = parsePlaylistJson(sourcesJson, referer, origin, allowUnwanted = false)
             if (playlistVideos.isNotEmpty()) return playlistVideos
         }
 
-        return extractMediaFromText(pageHtml, referer, ajaxHeaders)
+        return extractMediaFromText(pageHtml, referer, origin, ajaxHeaders)
     }
 
     private fun buildCookieName(episodeId: String): String {
@@ -390,20 +383,23 @@ abstract class PornHD3X : AnimeHttpSource() {
     private fun parsePlaylistJson(
         rawJson: String,
         referer: String,
+        origin: String,
         allowUnwanted: Boolean = false,
     ): List<Video> {
         val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
-        val playlist = root.opt("playlist") ?: return emptyList()
+        val playlist = root.opt("playlist") ?: root
         val results = mutableListOf<Video>()
 
+        // Per le playlist HLS con segmenti /pplaylists/..., mantengo Referer e User-Agent coerenti
         val streamHeaders = headersBuilder()
             .set("Referer", referer)
+            .set("Origin", origin)
             .set("User-Agent", defaultUserAgent)
             .build()
 
         fun addVideo(rawUrl: String, label: String) {
             val cleaned = rawUrl.replace("\\/", "/").trim()
-            val resolved = resolveUrl(cleaned, siteUrl) ?: return
+            val resolved = resolveUrl(cleaned, origin) ?: return
             if (!allowUnwanted && isUnwantedMediaUrl(resolved)) return
             val quality = label.trim().ifBlank {
                 if (resolved.contains(".m3u8", ignoreCase = true)) "HLS" else "MP4"
@@ -414,11 +410,12 @@ abstract class PornHD3X : AnimeHttpSource() {
         fun walk(node: Any?, fallbackLabel: String = "") {
             when (node) {
                 is String -> {
-                    val parsed = runCatching { JSONTokener(node).nextValue() }.getOrNull()
-                    if (parsed != null && parsed !== node) {
+                    val trimmed = node.trim()
+                    val parsed = runCatching { JSONTokener(trimmed).nextValue() }.getOrNull()
+                    if (parsed != null && parsed !== node && (parsed is JSONObject || parsed is JSONArray)) {
                         walk(parsed, fallbackLabel)
-                    } else {
-                        addVideo(node, fallbackLabel)
+                    } else if (trimmed.contains(".m3u8", ignoreCase = true) || trimmed.contains(".mp4", ignoreCase = true)) {
+                        addVideo(trimmed, fallbackLabel)
                     }
                 }
                 is JSONArray -> {
@@ -427,32 +424,21 @@ abstract class PornHD3X : AnimeHttpSource() {
                     }
                 }
                 is JSONObject -> {
-                    val sources = node.optJSONArray("sources")
+                    val lbl = node.optString("label")
+                        .ifBlank { node.optString("quality") }
+                        .ifBlank { fallbackLabel }
+
+                    val sources = node.opt("sources")
                     if (sources != null) {
-                        for (i in 0 until sources.length()) {
-                            when (val entry = sources.opt(i)) {
-                                is JSONObject -> {
-                                    val url = entry.optString("file")
-                                        .ifBlank { entry.optString("src") }
-                                        .ifBlank { entry.optString("url") }
-                                    val lbl = entry.optString("label")
-                                        .ifBlank { entry.optString("quality") }
-                                        .ifBlank { node.optString("label") }
-                                        .ifBlank { fallbackLabel }
-                                    if (url.isNotBlank()) addVideo(url, lbl)
-                                }
-                                is String -> addVideo(entry, fallbackLabel)
-                            }
-                        }
+                        walk(sources, lbl)
                     }
 
                     val direct = node.optString("file")
                         .ifBlank { node.optString("src") }
                         .ifBlank { node.optString("url") }
-                    val lbl = node.optString("label")
-                        .ifBlank { node.optString("quality") }
-                        .ifBlank { fallbackLabel }
-                    if (direct.isNotBlank()) addVideo(direct, lbl)
+                    if (direct.isNotBlank()) {
+                        addVideo(direct, lbl)
+                    }
                 }
             }
         }
@@ -461,9 +447,15 @@ abstract class PornHD3X : AnimeHttpSource() {
         return results.distinctBy { it.videoUrl }
     }
 
-    private fun extractMediaFromText(text: String, referer: String, baseHeaders: Headers): List<Video> {
+    private fun extractMediaFromText(
+        text: String,
+        referer: String,
+        origin: String,
+        baseHeaders: Headers,
+    ): List<Video> {
         val streamHeaders = baseHeaders.newBuilder()
             .set("Referer", referer)
+            .set("Origin", origin)
             .set("User-Agent", defaultUserAgent)
             .build()
 
@@ -471,7 +463,7 @@ abstract class PornHD3X : AnimeHttpSource() {
         val found = mediaRegex.findAll(text)
             .mapNotNull { match ->
                 val cleaned = match.value.replace("\\/", "/")
-                resolveUrl(cleaned, siteUrl)
+                resolveUrl(cleaned, origin)
             }
             .filterNot { isUnwantedMediaUrl(it) }
             .distinct()
@@ -488,7 +480,7 @@ abstract class PornHD3X : AnimeHttpSource() {
             ?.attr("src")
             ?.trim()
             ?.takeIf { it.isNotBlank() }
-            ?.let { resolveUrl(it, siteUrl) }
+            ?.let { resolveUrl(it, origin) }
             ?.takeUnless { isUnwantedMediaUrl(it) }
 
         return if (!iframeSrc.isNullOrBlank()) {
