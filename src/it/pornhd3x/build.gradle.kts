@@ -6,13 +6,14 @@ plugins {
 
 yuzono {
     name = "pornhd3x"
-    versionCode = 8
+    versionCode = 9
     contentWarning = ContentWarning.NSFW
     libVersion = "16"
 
     source {
         lang = "it"
-        baseUrl = "https://www9.pornhd3x.tv"
+        baseUrl = "https://okxxx.cam"
+
     }
 }
 
