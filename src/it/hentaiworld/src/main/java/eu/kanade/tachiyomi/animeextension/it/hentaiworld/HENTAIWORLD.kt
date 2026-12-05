@@ -26,6 +26,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.Response
 import org.jsoup.nodes.Element
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @Source
 class HENTAIWORLD(
@@ -45,6 +49,12 @@ class HENTAIWORLD(
     }
 
     private val preferences by getPreferencesLazy()
+    private val latestPosterCache = ConcurrentHashMap<String, String>()
+    private val posterExecutor by lazy {
+        Executors.newFixedThreadPool(6) { runnable ->
+            Thread(runnable, "hw-poster-fetcher").apply { isDaemon = true }
+        }
+    }
 
     override fun headersBuilder() = super.headersBuilder()
         .add("Referer", "$baseUrl/")
@@ -68,7 +78,13 @@ class HENTAIWORLD(
             "section.day-group div.grid.grid-eps a.card.card-ep[href], div#home-eps a.card.card-ep[href], a.card.card-ep[href]",
         )
 
-        val items = elements.mapNotNull { element ->
+        data class RawLatestItem(
+            val url: String,
+            val title: String,
+            val fallbackThumb: String?,
+        )
+
+        val candidates = elements.mapNotNull { element ->
             val rawHref = resolveUrl(
                 element.absUrl("href").ifBlank { element.attr("href") },
             )
@@ -85,15 +101,64 @@ class HENTAIWORLD(
             val cleanTitle = cleanAnimeTitle(rawTitle)
             if (cleanTitle.isBlank()) return@mapNotNull null
 
+            RawLatestItem(
+                url = rawHref,
+                title = cleanTitle,
+                fallbackThumb = thumbUrl,
+            )
+        }
+
+        val distinctUrlsToFetch = candidates
+            .map { it.url }
+            .distinct()
+            .filter { !latestPosterCache.containsKey(it) }
+
+        if (distinctUrlsToFetch.isNotEmpty()) {
+            val tasks = distinctUrlsToFetch.map { watchUrl ->
+                Callable {
+                    fetchAndCachePosterUrl(watchUrl)
+                }
+            }
+            runCatching {
+                val futures = posterExecutor.invokeAll(tasks, 8, TimeUnit.SECONDS)
+                futures.forEachIndexed { index, future ->
+                    val watchUrl = distinctUrlsToFetch[index]
+                    if (!future.isCancelled && future.isDone) {
+                        runCatching { future.get() }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
+                            latestPosterCache[watchUrl] = it
+                        }
+                    }
+                }
+            }
+        }
+
+        val items = candidates.map { item ->
+            val posterUrl = latestPosterCache[item.url]?.takeIf { it.isNotBlank() } ?: item.fallbackThumb
             SAnime.create().apply {
-                setUrlWithoutDomain(rawHref)
-                title = cleanTitle
-                thumbnail_url = thumbUrl
+                setUrlWithoutDomain(item.url)
+                title = item.title
+                thumbnail_url = posterUrl
             }
         }
 
         val hasNext = document.selectFirst("nav.pager a[rel=next], a.page-link[rel=next]") != null
         return AnimesPage(items, hasNext)
+    }
+
+    private fun fetchAndCachePosterUrl(watchUrl: String): String? {
+        latestPosterCache[watchUrl]?.let { return it }
+
+        val resolved = runCatching {
+            val doc = client.newCall(GET(watchUrl, headers)).execute().asJsoup()
+            val posterImg = doc.selectFirst("a.w-poster span.ratio img, a.w-poster img")
+            extractImageUrl(posterImg)
+                ?: doc.selectFirst("meta[property=og:image]")?.attr("content")?.let(::resolveUrl)?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+
+        if (!resolved.isNullOrBlank()) {
+            latestPosterCache[watchUrl] = resolved
+        }
+        return resolved
     }
 
     // Search
@@ -270,21 +335,23 @@ class HENTAIWORLD(
         if (copyrightError.hasText()) throw Exception(copyrightError.text())
 
         val episodeUrl = document.location()
-        return document.select("div.w-server div.srv-list button.srv").mapIndexedNotNull { index, btn ->
+        return document.select("div.w-server div.srv-list button.srv").mapIndexed { index, btn ->
             val kind = btn.attr("data-kind").trim()
             val src = btn.attr("data-src").trim()
-            if (src.isEmpty()) return@mapIndexedNotNull null
+            if (src.isEmpty()) {
+                null
+            } else {
+                val serverName = btn.attr("data-server").trim()
+                    .ifBlank { btn.text().trim() }
+                    .ifBlank { "Server ${index + 1}" }
 
-            val serverName = btn.attr("data-server").trim()
-                .ifBlank { btn.text().trim() }
-                .ifBlank { "Server ${index + 1}" }
-
-            Hoster(
-                hosterUrl = src,
-                hosterName = serverName,
-                internalData = "$kind|$episodeUrl",
-            )
-        }
+                Hoster(
+                    hosterUrl = src,
+                    hosterName = serverName,
+                    internalData = "$kind|$episodeUrl",
+                )
+            }
+        }.filterNotNull()
     }
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
