@@ -313,7 +313,7 @@ abstract class PornHD3X : AnimeHttpSource() {
 
             Log.d(dbgTag, "load_embed url=$embedEndpoint len=${embedJson.length} raw=${embedJson.replace("\n", "\\n").take(300)}")
 
-            val embedPlaylist = parsePlaylistJson(embedJson, referer, origin, allowUnwanted = false)
+            val embedPlaylist = parsePlaylistJson(embedJson, referer, allowUnwanted = false)
             if (embedPlaylist.isNotEmpty()) return embedPlaylist
 
             val rawEmbedUrl = runCatching {
@@ -374,7 +374,7 @@ abstract class PornHD3X : AnimeHttpSource() {
                 "get_sources url=$sourcesUrlStr token=$token sig=$signature cookie=$cookieName=$token len=${sourcesJson.length} raw='$escapedBody'",
             )
 
-            val playlistVideos = parsePlaylistJson(sourcesJson, referer, origin, allowUnwanted = false)
+            val playlistVideos = parsePlaylistJson(sourcesJson, referer, allowUnwanted = false)
             if (playlistVideos.isNotEmpty()) return playlistVideos
         }
 
@@ -390,7 +390,6 @@ abstract class PornHD3X : AnimeHttpSource() {
     private fun parsePlaylistJson(
         rawJson: String,
         referer: String,
-        origin: String,
         allowUnwanted: Boolean = false,
     ): List<Video> {
         val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
@@ -399,7 +398,6 @@ abstract class PornHD3X : AnimeHttpSource() {
 
         val streamHeaders = headersBuilder()
             .set("Referer", referer)
-            .set("Origin", origin)
             .set("User-Agent", defaultUserAgent)
             .build()
 
