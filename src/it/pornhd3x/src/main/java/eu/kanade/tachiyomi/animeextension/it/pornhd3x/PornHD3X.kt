@@ -257,9 +257,13 @@ abstract class PornHD3X : AnimeHttpSource() {
             return hosters
         }
 
-        val extractedId = Regex("""episode-id=["']([A-Za-z0-9_-]+)["']|loadEpisode\(\s*\d+\s*,\s*["']?([A-Za-z0-9_-]+)["']?\s*\)""")
+        val extractedId = Regex("""var\s+movie\s*=\s*\{[^}]*\bid\s*:\s*["']([A-Za-z0-9_-]+)["']|episode-id=["']([A-Za-z0-9_-]+)["']|loadEpisode\(\s*\d+\s*,\s*["']?([A-Za-z0-9_-]+)["']?\s*\)""")
             .find(rawHtml)
-            ?.let { m -> m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: m.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() } }
+            ?.let { m ->
+                m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
+                    ?: m.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() }
+                    ?: m.groupValues.getOrNull(3)?.takeIf { it.isNotBlank() }
+            }
 
         Log.d(dbgTag, "hosterListParse fallback extractedId=$extractedId")
 
