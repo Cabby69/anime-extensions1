@@ -52,7 +52,11 @@ abstract class Okxxx : AnimeHttpSource() {
             ?: element.selectFirst("img")?.let { img ->
                 img.attr("data-src").ifBlank { img.attr("src") }
             }
+        val tagsList = doc.select(`div.video-tags div.tags-list a.label`)
+            .mapNotNull { el -> el.attr(`title`).trim().ifBlank { el.text().trim() }.takeIf { it.isNotBlank() } }
+            .distinct()
         thumbnail_url = thumb?.trim()
+        genre = tagsList.joinToString(`, `).takeIf { it.isNotBlank() }
     }
 
     // --- CATALOGO / RICERCA ---
@@ -102,7 +106,11 @@ abstract class Okxxx : AnimeHttpSource() {
         return SAnime.create().apply {
             title = doc.selectFirst("h1")?.text()?.trim() ?: "Video"
             description = doc.selectFirst("meta[itemprop=description]")?.attr("content")?.trim()
+            val tagsList = doc.select(`div.video-tags div.tags-list a.label`)
+                .mapNotNull { el -> el.attr(`title`).trim().ifBlank { el.text().trim() }.takeIf { it.isNotBlank() } }
+                .distinct()
             thumbnail_url = doc.selectFirst("meta[itemprop=thumbnailUrl]")?.attr("content")?.trim()
+            genre = tagsList.joinToString(`, `).takeIf { it.isNotBlank() }
         }
     }
 
