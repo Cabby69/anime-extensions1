@@ -17,7 +17,7 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 @Source
-abstract class okxxx : AnimeHttpSource() {
+abstract class Okxxx : AnimeHttpSource() {
 
     override val name: String = "Okxxx"
 
