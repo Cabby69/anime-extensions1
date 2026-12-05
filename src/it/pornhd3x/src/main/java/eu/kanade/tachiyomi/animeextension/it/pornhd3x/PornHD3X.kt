@@ -1,4 +1,4 @@
-﻿﻿package eu.kanade.tachiyomi.animeextension.it.pornhd3x
+﻿package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
