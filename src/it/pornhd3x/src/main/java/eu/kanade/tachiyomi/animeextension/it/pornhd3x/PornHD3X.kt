@@ -1,4 +1,4 @@
-﻿package eu.kanade.tachiyomi.animeextension.it.pornhd3x
+﻿﻿package eu.kanade.tachiyomi.animeextension.it.pornhd3x
 
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
@@ -93,6 +93,8 @@ abstract class PornHD3X : AnimeHttpSource() {
         return listOf(episode)
     }
 
+    // --- DETTAGLI ---
+
     override fun animeDetailsParse(response: Response): SAnime {
         val doc = response.toDocument()
         return SAnime.create().apply {
@@ -112,13 +114,6 @@ abstract class PornHD3X : AnimeHttpSource() {
             ?: return emptyList()
 
         return listOf(Hoster(embedUrl, "VidoDown"))
-    }
-
-    override fun videoListRequest(hoster: Hoster): Request {
-        val embedHeaders = headersBuilder()
-            .set("Referer", "$siteUrl/")
-            .build()
-        return GET(hoster.hosterUrl, embedHeaders)
     }
 
     override fun videoListParse(response: Response, hoster: Hoster): List<Video> {
