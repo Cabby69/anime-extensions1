@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension.it.hentaisaturn
 
+import android.util.Base64
 import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
@@ -18,6 +19,7 @@ import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.Response
+import org.json.JSONObject
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -29,6 +31,12 @@ abstract class HentaiSaturn :
     override val supportsLatest = true
 
     private val preferences by getPreferencesLazy()
+
+    private data class EmbedConfig(
+        val id: String,
+        val key: String,
+        val expires: String,
+    )
 
     private fun parseCardElement(element: Element): SAnime {
         val anime = SAnime.create()
@@ -152,6 +160,30 @@ abstract class HentaiSaturn :
 
     override fun videoFromElement(element: Element) = throw UnsupportedOperationException()
 
+    private fun extractEmbedConfig(html: String): EmbedConfig? {
+        val block = Regex("""window\.__E\s*=\s*\{([^}]+)\}""")
+            .find(html)?.groupValues?.getOrNull(1) ?: return null
+        val id = Regex("""\bi\s*:\s*["']?(\d+)["']?""").find(block)?.groupValues?.getOrNull(1)
+        val key = Regex("""\bk\s*:\s*["']([^"']+)["']""").find(block)?.groupValues?.getOrNull(1)
+        val expires = Regex("""\be\s*:\s*["']?(\d+)["']?""").find(block)?.groupValues?.getOrNull(1)
+        return if (!id.isNullOrBlank() && !key.isNullOrBlank() && !expires.isNullOrBlank()) {
+            EmbedConfig(id = id, key = key, expires = expires)
+        } else {
+            null
+        }
+    }
+
+    private fun xorDecryptBase64(encoded: String?, key: String): String {
+        if (encoded.isNullOrBlank()) return ""
+        val decodedBytes = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull() ?: return ""
+        val keyBytes = key.ifEmpty { "as" }.toByteArray(Charsets.UTF_8)
+        val out = ByteArray(decodedBytes.size)
+        for (i in decodedBytes.indices) {
+            out[i] = (decodedBytes[i].toInt() xor keyBytes[i % keyBytes.size].toInt()).toByte()
+        }
+        return String(out, Charsets.UTF_8)
+    }
+
     private fun videosFromElement(document: Document): List<Video> {
         val referer = document.location().ifEmpty { baseUrl }
         val videoHeaders = Headers.headersOf("Referer", referer)
@@ -165,49 +197,59 @@ abstract class HentaiSaturn :
                 }
 
         if (!iframeSrc.isNullOrEmpty()) {
-            val fullIframeUrl = if (iframeSrc.startsWith("//")) {
-                "https:$iframeSrc"
-            } else if (iframeSrc.startsWith("/")) {
-                baseUrl + iframeSrc
-            } else {
-                iframeSrc
+            val fullIframeUrl = when {
+                iframeSrc.startsWith("//") -> "https:$iframeSrc"
+                iframeSrc.startsWith("/") -> baseUrl + iframeSrc
+                else -> iframeSrc
             }
-            val embedDoc = runCatching {
-                client.newCall(GET(fullIframeUrl, videoHeaders)).execute().asJsoup()
+            val embedResponse = runCatching {
+                client.newCall(GET(fullIframeUrl, videoHeaders)).execute()
             }.getOrNull()
 
-            if (embedDoc != null) {
-                val extractedFromEmbed = extractStreamVideos(embedDoc, fullIframeUrl)
+            if (embedResponse != null && embedResponse.isSuccessful) {
+                val embedHtml = embedResponse.body.string()
+                val embedHttpUrl = fullIframeUrl.toHttpUrl()
+                val embedOrigin = "${embedHttpUrl.scheme}://${embedHttpUrl.host}"
+                val embedHeaders = Headers.headersOf("Referer", fullIframeUrl)
+
+                val cfg = extractEmbedConfig(embedHtml)
+                if (cfg != null) {
+                    val playlistUrl = "$embedOrigin/embed/${cfg.id}/playlist".toHttpUrl().newBuilder()
+                        .addQueryParameter("token", cfg.key)
+                        .addQueryParameter("expires", cfg.expires)
+                        .build()
+                    val playlistJson = runCatching {
+                        val resp = client.newCall(GET(playlistUrl, embedHeaders)).execute()
+                        if (resp.isSuccessful) JSONObject(resp.body.string()) else null
+                    }.getOrNull()
+
+                    val decryptedStream = xorDecryptBase64(playlistJson?.optString("d"), cfg.key)
+                        .trim()
+                        .replace("\\/", "/")
+                        .replace("\\u0026", "&")
+
+                    if (decryptedStream.isNotEmpty() && !decryptedStream.startsWith("youtube/")) {
+                        val resolvedStream = when {
+                            decryptedStream.startsWith("//") -> "https:$decryptedStream"
+                            decryptedStream.startsWith("/") -> embedOrigin + decryptedStream
+                            else -> decryptedStream
+                        }
+                        return buildVideosFromStreamUrl(resolvedStream, embedHeaders)
+                    }
+                }
+
+                val extractedFromEmbed = extractStreamVideos(embedHtml, fullIframeUrl)
                 if (extractedFromEmbed.isNotEmpty()) {
                     return extractedFromEmbed
                 }
             }
-
-            return listOf(
-                Video(
-                    videoUrl = fullIframeUrl,
-                    videoTitle = "Player HentaiSaturn",
-                    headers = videoHeaders,
-                ),
-            )
         }
 
-        return extractStreamVideos(document, referer)
+        return extractStreamVideos(document.html(), referer)
     }
 
-    private fun extractStreamVideos(document: Document, referer: String): List<Video> {
-        val videoHeaders = Headers.headersOf("Referer", referer)
-        val html = document.html()
-        val directSrc = document.selectFirst("video source[src], video[src], source[src]")
-            ?.attr("src")?.trim()?.takeIf { it.isNotEmpty() }
-        val url = directSrc ?: when {
-            html.contains("jwplayer(") -> html.substringAfter("file: \"", "").substringBefore("\"", "")
-            else -> Regex("""https?://[^\s"'<>]+\.m3u8[^\s"'<>]*""")
-                .find(html)?.value.orEmpty()
-        }
-        if (url.isEmpty()) return emptyList()
-
-        return if (url.contains(".m3u8")) {
+    private fun buildVideosFromStreamUrl(url: String, videoHeaders: Headers): List<Video> {
+        return if (url.contains(".m3u8", ignoreCase = true)) {
             val playlist = runCatching {
                 client.newCall(GET(url, videoHeaders)).execute().body.string()
             }.getOrDefault("")
@@ -245,6 +287,19 @@ abstract class HentaiSaturn :
                 ),
             )
         }
+    }
+
+    private fun extractStreamVideos(rawHtml: String, referer: String): List<Video> {
+        val videoHeaders = Headers.headersOf("Referer", referer)
+        val html = rawHtml
+            .replace("\\/", "/")
+            .replace("\\u0026", "&")
+
+        val url = Regex("""https?://[^\s"'<>\\]+(?:\.m3u8|\.mp4|\.webm)[^\s"'<>\\]*""", RegexOption.IGNORE_CASE)
+            .find(html)?.value.orEmpty()
+        if (url.isEmpty()) return emptyList()
+
+        return buildVideosFromStreamUrl(url, videoHeaders)
     }
 
     override fun List<Video>.sortVideos(): List<Video> {
