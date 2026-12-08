@@ -65,8 +65,7 @@ abstract class HentaiSaturn :
 
     override fun popularAnimeFromElement(element: Element): SAnime = parseCardElement(element)
 
-    override fun popularAnimeNextPageSelector(): String =
-        "a[rel=next], ul.pagination a, nav a, a[href*='page=']"
+    override fun popularAnimeNextPageSelector(): String = "a[rel=next], ul.pagination a, nav a, a[href*='page=']"
 
     override fun latestUpdatesSelector(): String = "a.hs-card[href*=/hentai/], div.hs-grid a[href*=/hentai/]"
 
@@ -74,8 +73,7 @@ abstract class HentaiSaturn :
 
     override fun latestUpdatesRequest(page: Int): Request = GET(pageUrl("/newest", page), headers)
 
-    override fun latestUpdatesNextPageSelector(): String =
-        "a[rel=next], ul.pagination a, nav a, a[href*='page=']"
+    override fun latestUpdatesNextPageSelector(): String = "a[rel=next], ul.pagination a, nav a, a[href*='page=']"
 
     override fun searchAnimeParse(response: Response): AnimesPage {
         val document = response.asJsoup()
@@ -89,8 +87,7 @@ abstract class HentaiSaturn :
 
     override fun searchAnimeFromElement(element: Element): SAnime = parseCardElement(element)
 
-    override fun searchAnimeNextPageSelector(): String =
-        "a[rel=next], ul.pagination a, nav a, a[href*='page=']"
+    override fun searchAnimeNextPageSelector(): String = "a[rel=next], ul.pagination a, nav a, a[href*='page=']"
 
     override fun searchAnimeSelector(): String = "a.hs-card[href*=/hentai/], div.hs-grid a[href*=/hentai/]"
 
