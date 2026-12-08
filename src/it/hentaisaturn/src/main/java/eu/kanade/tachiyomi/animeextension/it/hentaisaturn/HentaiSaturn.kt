@@ -53,7 +53,7 @@ abstract class HentaiSaturn :
         return url.build().toString()
     }
 
-    override fun popularAnimeSelector(): String = "main a.hs-card[href*=/hentai/]"
+    override fun popularAnimeSelector(): String = "a.hs-card[href*=/hentai/], div.hs-grid a[href*=/hentai/]"
 
     override fun popularAnimeRequest(page: Int): Request = GET(pageUrl("/toplist", page), headers)
 
@@ -65,15 +65,17 @@ abstract class HentaiSaturn :
 
     override fun popularAnimeFromElement(element: Element): SAnime = parseCardElement(element)
 
-    override fun popularAnimeNextPageSelector(): String = "a[rel=next], nav a:contains(›), nav a:contains(»)"
+    override fun popularAnimeNextPageSelector(): String =
+        "a[rel=next], ul.pagination a, nav a, a[href*='page=']"
 
-    override fun latestUpdatesSelector(): String = "main a.hs-card[href*=/hentai/]"
+    override fun latestUpdatesSelector(): String = "a.hs-card[href*=/hentai/], div.hs-grid a[href*=/hentai/]"
 
     override fun latestUpdatesFromElement(element: Element): SAnime = parseCardElement(element)
 
     override fun latestUpdatesRequest(page: Int): Request = GET(pageUrl("/newest", page), headers)
 
-    override fun latestUpdatesNextPageSelector(): String = "a[rel=next], nav a:contains(›), nav a:contains(»)"
+    override fun latestUpdatesNextPageSelector(): String =
+        "a[rel=next], ul.pagination a, nav a, a[href*='page=']"
 
     override fun searchAnimeParse(response: Response): AnimesPage {
         val document = response.asJsoup()
@@ -87,9 +89,10 @@ abstract class HentaiSaturn :
 
     override fun searchAnimeFromElement(element: Element): SAnime = parseCardElement(element)
 
-    override fun searchAnimeNextPageSelector(): String = "a[rel=next], nav a:contains(›), nav a:contains(»)"
+    override fun searchAnimeNextPageSelector(): String =
+        "a[rel=next], ul.pagination a, nav a, a[href*='page=']"
 
-    override fun searchAnimeSelector(): String = "main a.hs-card[href*=/hentai/]"
+    override fun searchAnimeSelector(): String = "a.hs-card[href*=/hentai/], div.hs-grid a[href*=/hentai/]"
 
     override fun searchAnimeRequest(page: Int, query: String, filters: AnimeFilterList): Request {
         val builder = "$baseUrl/filter".toHttpUrl().newBuilder()
@@ -295,7 +298,7 @@ abstract class HentaiSaturn :
             ?.text()?.trim()
             .orEmpty()
 
-        val altTitle = document.selectFirst("p.mt-1.text-sm.text-base-content/55")
+        val altTitle = document.selectFirst("p[class*=\"text-base-content/55\"], p.mt-1")
             ?.text()?.trim().orEmpty()
 
         anime.description = buildString {
