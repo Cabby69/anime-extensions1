@@ -22,6 +22,7 @@ import okhttp3.Response
 import org.json.JSONObject
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import rx.Observable
 
 @Source
 abstract class HentaiSaturn :
@@ -43,14 +44,18 @@ abstract class HentaiSaturn :
         val href = element.attr("href").trim()
         anime.setUrlWithoutDomain(href)
 
-        val titleText = element.selectFirst("h3.hs-card__title, .hs-rank-row__title")?.text()?.trim()
+        val titleText = element.selectFirst("h3.hs-card__title, .hs-top-row__title, .hs-rank-row__title")?.text()?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: element.selectFirst("div.hs-card__media img, .hs-rank-row__poster img")?.attr("alt")?.trim().orEmpty()
+            ?: element.selectFirst("img")?.attr("alt")?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            ?: element.ownText().trim()
         anime.title = formatTitle(titleText)
 
-        val imgEl = element.selectFirst("div.hs-card__media img, .hs-rank-row__poster img")
+        val imgEl = element.selectFirst("div.hs-card__media img, .hs-top-row__poster img, .hs-rank-row__poster img, img")
         val thumb = imgEl?.attr("src")?.trim()
             ?.takeIf { it.isNotEmpty() && !it.startsWith("data:") }
+            ?: imgEl?.attr("data-src")?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.startsWith("data:") }
         anime.thumbnail_url = thumb
         return anime
     }
@@ -66,33 +71,54 @@ abstract class HentaiSaturn :
         .replace("Sub ITA", "")
         .trim()
 
-    // --- POPOLARE ---
+    // --- POPOLARE (/toplist/week) ---
 
     override fun popularAnimeRequest(page: Int): Request = GET("$baseUrl/toplist/week", headers)
 
-    override fun popularAnimeSelector(): String = "a.hs-rank-row[href*=/hentai/]"
+    override fun popularAnimeSelector(): String = "a.hs-top-row[href*=/hentai/], a.hs-rank-row[href*=/hentai/], a.hs-card[href*=/hentai/]"
 
     override fun popularAnimeFromElement(element: Element): SAnime = parseCardElement(element)
 
+    override fun popularAnimeParse(response: Response): AnimesPage {
+        val document = response.asJsoup()
+        val items = document.select(popularAnimeSelector())
+        val animes = items.map { popularAnimeFromElement(it) }
+            .distinctBy { it.url }
+            .filter { it.title.isNotEmpty() }
+        return AnimesPage(animes, false)
+    }
+
     override fun popularAnimeNextPageSelector(): String? = null
 
-    // --- ULTIMI ---
+    // --- ULTIMI (/newest e /newest/{page}) ---
 
     override fun latestUpdatesRequest(page: Int): Request = GET(pageUrl("/newest", page), headers)
 
-    override fun latestUpdatesSelector(): String = "a.hs-card[href*=/hentai/]"
+    override fun latestUpdatesSelector(): String = "div.hs-grid a.hs-card[href*=/hentai/], a.hs-card[href*=/hentai/]"
 
     override fun latestUpdatesFromElement(element: Element): SAnime = parseCardElement(element)
 
-    override fun latestUpdatesNextPageSelector(): String = "nav[aria-label=Paginazione] a.hs-page[aria-label*=Successiva], nav[aria-label=Paginazione] a.hs-page[aria-current=page] + a.hs-page"
+    override fun latestUpdatesNextPageSelector(): String =
+        "a[rel=next], nav a[href*='/newest/'], a.hs-page[href*='/newest/'], ul.pagination a[href*='/newest/']"
 
-    // --- RICERCA E FILTRO ---
+    // --- RICERCA E FILTRO (/filter) ---
 
-    override fun searchAnimeSelector(): String = "a.hs-card[href*=/hentai/]"
+    override fun getSearchAnime(
+        page: Int,
+        query: String,
+        filters: AnimeFilterList,
+    ): Observable<AnimesPage> = client.newCall(searchAnimeRequest(page, query, filters))
+        .asObservableSuccess()
+        .map { response ->
+            searchAnimeParse(response)
+        }
+
+    override fun searchAnimeSelector(): String = "div.hs-grid a.hs-card[href*=/hentai/], a.hs-card[href*=/hentai/]"
 
     override fun searchAnimeFromElement(element: Element): SAnime = parseCardElement(element)
 
-    override fun searchAnimeNextPageSelector(): String = "nav[aria-label=Paginazione] a.hs-page[aria-label*=Successiva], nav[aria-label=Paginazione] a.hs-page[aria-current=page] + a.hs-page"
+    override fun searchAnimeNextPageSelector(): String =
+        "a[rel=next], nav a[href*='/filter?'], a.hs-page[href*='page='], ul.pagination a"
 
     override fun searchAnimeParse(response: Response): AnimesPage {
         val document = response.asJsoup()
@@ -110,10 +136,10 @@ abstract class HentaiSaturn :
         if (trimmedQuery.isNotEmpty()) {
             builder.addQueryParameter("key", trimmedQuery)
         }
+        applyFilters(builder, filters)
         if (page > 1) {
             builder.addQueryParameter("page", page.toString())
         }
-        applyFilters(builder, filters)
         return GET(builder.build().toString(), headers)
     }
 
@@ -408,8 +434,8 @@ abstract class HentaiSaturn :
             "Doppiaggio / Sub",
             arrayOf(
                 SelectOption("Tutti", "all"),
-                SelectOption("Doppiato", "dub"),
-                SelectOption("Sottotitolato", "sub"),
+                SelectOption("Doppiato", "doppiato"),
+                SelectOption("Sottotitolato", "sottotitolato"),
             ),
         )
 
@@ -419,10 +445,10 @@ abstract class HentaiSaturn :
         AnimeFilter.Group<CheckOption>(
             "Stato",
             listOf(
-                CheckOption("ongoing", "In corso"),
-                CheckOption("finished", "Finito"),
-                CheckOption("unreleased", "Non rilasciato"),
-                CheckOption("dropped", "Droppato"),
+                CheckOption("In corso", "In corso"),
+                CheckOption("Finito", "Finito"),
+                CheckOption("Non rilasciato", "Non rilasciato"),
+                CheckOption("Droppato", "Droppato"),
             ),
         )
 
@@ -430,9 +456,9 @@ abstract class HentaiSaturn :
         AnimeFilter.Group<CheckOption>(
             "Tipo",
             listOf(
-                CheckOption("ova", "OVA"),
-                CheckOption("special", "Special"),
-                CheckOption("ona", "ONA"),
+                CheckOption("OVA", "OVA"),
+                CheckOption("Special", "Special"),
+                CheckOption("ONA", "ONA"),
             ),
         )
 
@@ -440,11 +466,11 @@ abstract class HentaiSaturn :
         AnimeFilter.Group<CheckOption>(
             "Lingua",
             listOf(
-                CheckOption("japanese", "Giapponese"),
-                CheckOption("italian", "Italiano"),
-                CheckOption("english", "Inglese"),
-                CheckOption("korean", "Coreano"),
-                CheckOption("chinese", "Cinese"),
+                CheckOption("Giapponese", "Giapponese"),
+                CheckOption("Italiano", "Italiano"),
+                CheckOption("Inglese", "Inglese"),
+                CheckOption("Coreano", "Coreano"),
+                CheckOption("Cinese", "Cinese"),
             ),
         )
 
@@ -458,7 +484,7 @@ abstract class HentaiSaturn :
         AnimeFilter.Group<CheckOption>(
             "Generi",
             listOf(
-                CheckOption("1", "3Dd"),
+                CheckOption("1", "3D"),
                 CheckOption("2", "Ahegao"),
                 CheckOption("3", "Anal"),
                 CheckOption("4", "BDSM"),
@@ -555,19 +581,19 @@ abstract class HentaiSaturn :
                     }
                 }
                 is StateList -> filter.state.filter { it.state }.forEach {
-                    builder.addQueryParameter("states[]", it.value)
+                    builder.addQueryParameter("states", it.value)
                 }
                 is TypeList -> filter.state.filter { it.state }.forEach {
-                    builder.addQueryParameter("types[]", it.value)
+                    builder.addQueryParameter("types", it.value)
                 }
                 is LanguageList -> filter.state.filter { it.state }.forEach {
-                    builder.addQueryParameter("languages[]", it.value)
+                    builder.addQueryParameter("languages", it.value)
                 }
                 is YearList -> filter.state.filter { it.state }.forEach {
-                    builder.addQueryParameter("years[]", it.value)
+                    builder.addQueryParameter("years", it.value)
                 }
                 is GenreList -> filter.state.filter { it.state }.forEach {
-                    builder.addQueryParameter("categories[]", it.value)
+                    builder.addQueryParameter("categories", it.value)
                 }
                 else -> {}
             }
