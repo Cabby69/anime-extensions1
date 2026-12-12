@@ -617,4 +617,3 @@ abstract class HentaiSaturn :
         screen.addPreference(videoQualityPref)
     }
 }
-    
