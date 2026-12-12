@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
 import keiyoushi.utils.ParsedAnimeHttpLegacySource
@@ -22,7 +23,6 @@ import okhttp3.Response
 import org.json.JSONObject
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import rx.Observable
 
 @Source
 abstract class HentaiSaturn :
@@ -102,15 +102,14 @@ abstract class HentaiSaturn :
 
     // --- RICERCA E FILTRO (/filter) ---
 
-    override fun getSearchAnime(
+    override suspend fun getSearchAnime(
         page: Int,
         query: String,
         filters: AnimeFilterList,
-    ): Observable<AnimesPage> = client.newCall(searchAnimeRequest(page, query, filters))
-        .asObservableSuccess()
-        .map { response ->
-            searchAnimeParse(response)
-        }
+    ): AnimesPage {
+        val response = client.newCall(searchAnimeRequest(page, query, filters)).await()
+        return searchAnimeParse(response)
+    }
 
     override fun searchAnimeSelector(): String = "div.hs-grid a.hs-card[href*=/hentai/], a.hs-card[href*=/hentai/]"
 
