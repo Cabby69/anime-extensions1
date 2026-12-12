@@ -42,11 +42,13 @@ abstract class HentaiSaturn :
         val anime = SAnime.create()
         val href = element.attr("href").trim()
         anime.setUrlWithoutDomain(href)
-        val titleText = element.selectFirst("h3.hs-card__title")?.text()?.trim()
+
+        val titleText = element.selectFirst("h3.hs-card__title, .hs-rank-row__title")?.text()?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: element.selectFirst("div.hs-card__media img")?.attr("alt")?.trim().orEmpty()
+            ?: element.selectFirst("div.hs-card__media img, .hs-rank-row__poster img")?.attr("alt")?.trim().orEmpty()
         anime.title = formatTitle(titleText)
-        val imgEl = element.selectFirst("div.hs-card__media img")
+
+        val imgEl = element.selectFirst("div.hs-card__media img, .hs-rank-row__poster img")
         val thumb = imgEl?.attr("src")?.trim()
             ?.takeIf { it.isNotEmpty() && !it.startsWith("data:") }
         anime.thumbnail_url = thumb
@@ -58,27 +60,41 @@ abstract class HentaiSaturn :
         return "$baseUrl$pathWithPage".toHttpUrl().newBuilder().build().toString()
     }
 
-    override fun popularAnimeSelector(): String = "a.hs-card[href*=/hentai/], div.hs-grid a[href*=/hentai/]"
-
-    override fun popularAnimeRequest(page: Int): Request = GET("$baseUrl/", headers)
-
     private fun formatTitle(titlestring: String): String = titlestring
         .replace("(ITA) ITA", "Dub ITA")
         .replace("(ITA)", "Dub ITA")
         .replace("Sub ITA", "")
         .trim()
 
+    // --- POPOLARE ---
+
+    override fun popularAnimeRequest(page: Int): Request = GET("$baseUrl/toplist/week", headers)
+
+    override fun popularAnimeSelector(): String = "a.hs-rank-row[href*=/hentai/]"
+
     override fun popularAnimeFromElement(element: Element): SAnime = parseCardElement(element)
 
     override fun popularAnimeNextPageSelector(): String? = null
 
-    override fun latestUpdatesSelector(): String = "a.hs-card[href*=/hentai/], div.hs-grid a[href*=/hentai/]"
-
-    override fun latestUpdatesFromElement(element: Element): SAnime = parseCardElement(element)
+    // --- ULTIMI ---
 
     override fun latestUpdatesRequest(page: Int): Request = GET(pageUrl("/newest", page), headers)
 
-    override fun latestUpdatesNextPageSelector(): String = "a[rel=next], ul.pagination a, a[href*='/newest/']"
+    override fun latestUpdatesSelector(): String = "a.hs-card[href*=/hentai/]"
+
+    override fun latestUpdatesFromElement(element: Element): SAnime = parseCardElement(element)
+
+    override fun latestUpdatesNextPageSelector(): String =
+        "nav[aria-label=Paginazione] a.hs-page[aria-label*=Successiva], nav[aria-label=Paginazione] a.hs-page[aria-current=page] + a.hs-page"
+
+    // --- RICERCA E FILTRO ---
+
+    override fun searchAnimeSelector(): String = "a.hs-card[href*=/hentai/]"
+
+    override fun searchAnimeFromElement(element: Element): SAnime = parseCardElement(element)
+
+    override fun searchAnimeNextPageSelector(): String =
+        "nav[aria-label=Paginazione] a.hs-page[aria-label*=Successiva], nav[aria-label=Paginazione] a.hs-page[aria-current=page] + a.hs-page"
 
     override fun searchAnimeParse(response: Response): AnimesPage {
         val document = response.asJsoup()
@@ -90,24 +106,20 @@ abstract class HentaiSaturn :
         return AnimesPage(animes, hasNext)
     }
 
-    override fun searchAnimeFromElement(element: Element): SAnime = parseCardElement(element)
-
-    override fun searchAnimeNextPageSelector(): String = "a[rel=next], ul.pagination a, a[href*='page=']"
-
-    override fun searchAnimeSelector(): String = "a.hs-card[href*=/hentai/], div.hs-grid a[href*=/hentai/]"
-
     override fun searchAnimeRequest(page: Int, query: String, filters: AnimeFilterList): Request {
         val builder = "$baseUrl/filter".toHttpUrl().newBuilder()
         val trimmedQuery = query.trim()
         if (trimmedQuery.isNotEmpty()) {
-            builder.setQueryParameter("key", trimmedQuery)
+            builder.addQueryParameter("key", trimmedQuery)
         }
         if (page > 1) {
-            builder.setQueryParameter("page", page.toString())
+            builder.addQueryParameter("page", page.toString())
         }
         applyFilters(builder, filters)
         return GET(builder.build().toString(), headers)
     }
+
+    // --- EPISODI E VIDEO ---
 
     override fun episodeListParse(response: Response): List<SEpisode> {
         val document = response.asJsoup()
@@ -312,6 +324,8 @@ abstract class HentaiSaturn :
         return qualityList
     }
 
+    // --- DETTAGLI ANIME ---
+
     override fun animeDetailsParse(document: Document): SAnime {
         val anime = SAnime.create()
         val mainTitle = document.selectFirst("h1")?.text()?.trim().orEmpty()
@@ -368,47 +382,190 @@ abstract class HentaiSaturn :
         else -> SAnime.UNKNOWN
     }
 
-    // Filters
-    internal class Genre(val id: String, name: String) : AnimeFilter.CheckBox(name)
-    private class GenreList(genres: List<Genre>) : AnimeFilter.Group<Genre>("Generi", genres)
-    private fun getGenres() = listOf(
-        Genre("3", "Anal"),
-        Genre("5", "Big Boobs"),
-        Genre("6", "Blow Job"),
-        Genre("9", "Censored"),
-        Genre("12", "Creampie"),
-        Genre("15", "Fantasy"),
-        Genre("21", "Hand Job"),
-        Genre("26", "Incest"),
-        Genre("29", "Lactation"),
-        Genre("40", "Plot"),
-        Genre("43", "Public Sex"),
-        Genre("49", "School Girl"),
-        Genre("51", "Shota"),
-        Genre("56", "Threesome"),
-        Genre("65", "X-Ray"),
+    // --- FILTRI ---
+
+    internal class SelectOption(val name: String, val value: String) {
+        override fun toString(): String = name
+    }
+
+    private class SortFilter : AnimeFilter.Select<SelectOption>(
+        "Ordinamento",
+        arrayOf(
+            SelectOption("Standard", "standard"),
+            SelectOption("Ultime aggiunte", "newest"),
+            SelectOption("Lista A-Z", "az"),
+            SelectOption("Lista Z-A", "za"),
+            SelectOption("Più vecchi per anno", "year_asc"),
+            SelectOption("Più recenti per anno", "year_desc"),
+            SelectOption("Più visti", "most_viewed"),
+            SelectOption("Meno visti", "least_viewed"),
+            SelectOption("Meglio valutati", "best_rated"),
+            SelectOption("Peggio valutati", "worst_rated"),
+        ),
+    )
+
+    private class DubFilter : AnimeFilter.Select<SelectOption>(
+        "Doppiaggio / Sub",
+        arrayOf(
+            SelectOption("Tutti", "all"),
+            SelectOption("Doppiato", "dub"),
+            SelectOption("Sottotitolato", "sub"),
+        ),
+    )
+
+    internal class CheckOption(val value: String, name: String) : AnimeFilter.CheckBox(name)
+
+    private class StateList : AnimeFilter.Group<CheckOption>(
+        "Stato",
+        listOf(
+            CheckOption("ongoing", "In corso"),
+            CheckOption("finished", "Finito"),
+            CheckOption("unreleased", "Non rilasciato"),
+            CheckOption("dropped", "Droppato"),
+        ),
+    )
+
+    private class TypeList : AnimeFilter.Group<CheckOption>(
+        "Tipo",
+        listOf(
+            CheckOption("ova", "OVA"),
+            CheckOption("special", "Special"),
+            CheckOption("ona", "ONA"),
+        ),
+    )
+
+    private class LanguageList : AnimeFilter.Group<CheckOption>(
+        "Lingua",
+        listOf(
+            CheckOption("japanese", "Giapponese"),
+            CheckOption("italian", "Italiano"),
+            CheckOption("english", "Inglese"),
+            CheckOption("korean", "Coreano"),
+            CheckOption("chinese", "Cinese"),
+        ),
+    )
+
+    private class YearList : AnimeFilter.Group<CheckOption>(
+        "Anno",
+        (2026 downTo 1960).map { CheckOption(it.toString(), it.toString()) },
+    )
+
+    private class GenreList : AnimeFilter.Group<CheckOption>(
+        "Generi",
+        listOf(
+            CheckOption("1", "3D"),
+            CheckOption("2", "Ahegao"),
+            CheckOption("3", "Anal"),
+            CheckOption("4", "BDSM"),
+            CheckOption("5", "Big Boobs"),
+            CheckOption("6", "Blow Job"),
+            CheckOption("7", "Bondage"),
+            CheckOption("8", "Boob Job"),
+            CheckOption("9", "Censored"),
+            CheckOption("10", "Comedy"),
+            CheckOption("11", "Cosplay"),
+            CheckOption("12", "Creampie"),
+            CheckOption("13", "Dark Skin"),
+            CheckOption("14", "Facial"),
+            CheckOption("15", "Fantasy"),
+            CheckOption("16", "Filmed"),
+            CheckOption("17", "Foot Job"),
+            CheckOption("18", "Futanari"),
+            CheckOption("19", "Gangbang"),
+            CheckOption("20", "Glasses"),
+            CheckOption("21", "Hand Job"),
+            CheckOption("22", "Harem"),
+            CheckOption("23", "HD"),
+            CheckOption("24", "Horror"),
+            CheckOption("25", "Housewife"),
+            CheckOption("26", "Incest"),
+            CheckOption("27", "Inflation"),
+            CheckOption("28", "Internal Cumshot"),
+            CheckOption("29", "Lactation"),
+            CheckOption("30", "Loli"),
+            CheckOption("31", "Maid"),
+            CheckOption("32", "Masturbation"),
+            CheckOption("33", "Milf"),
+            CheckOption("34", "Mind Break"),
+            CheckOption("35", "Mind Control"),
+            CheckOption("36", "Molestation"),
+            CheckOption("37", "Nekomimi"),
+            CheckOption("38", "Netorare"),
+            CheckOption("39", "Nurse"),
+            CheckOption("40", "Plot"),
+            CheckOption("41", "POV"),
+            CheckOption("42", "Pregnant"),
+            CheckOption("43", "Public Sex"),
+            CheckOption("44", "Rape"),
+            CheckOption("45", "Reverse Rape"),
+            CheckOption("46", "Rimjob"),
+            CheckOption("47", "Scat"),
+            CheckOption("48", "School"),
+            CheckOption("49", "School Girl"),
+            CheckOption("50", "Shimapan"),
+            CheckOption("51", "Shota"),
+            CheckOption("52", "Small Boobs"),
+            CheckOption("53", "Softcore"),
+            CheckOption("54", "Swimsuit"),
+            CheckOption("55", "Teacher"),
+            CheckOption("56", "Threesome"),
+            CheckOption("57", "Toys"),
+            CheckOption("58", "Tsundere"),
+            CheckOption("59", "Ugly Bastard"),
+            CheckOption("60", "Uncensored"),
+            CheckOption("61", "Vanilla"),
+            CheckOption("62", "Virgin"),
+            CheckOption("65", "X-Ray"),
+            CheckOption("66", "Yaoi"),
+            CheckOption("67", "Yuri"),
+        ),
     )
 
     override fun getFilterList(): AnimeFilterList = AnimeFilterList(
-        GenreList(getGenres()),
+        SortFilter(),
+        DubFilter(),
+        StateList(),
+        TypeList(),
+        LanguageList(),
+        YearList(),
+        GenreList(),
     )
 
     private fun applyFilters(
         builder: okhttp3.HttpUrl.Builder,
         filters: AnimeFilterList,
     ) {
-        val selectedGenreIds = mutableListOf<String>()
         filters.forEach { filter ->
-            if (filter is GenreList) {
-                filter.state.forEach { genre ->
-                    if (genre.state) {
-                        selectedGenreIds.add(genre.id)
+            when (filter) {
+                is SortFilter -> {
+                    val selected = filter.values[filter.state].value
+                    if (selected != "standard") {
+                        builder.addQueryParameter("sort", selected)
                     }
                 }
+                is DubFilter -> {
+                    val selected = filter.values[filter.state].value
+                    if (selected != "all") {
+                        builder.addQueryParameter("dub", selected)
+                    }
+                }
+                is StateList -> filter.state.filter { it.state }.forEach {
+                    builder.addQueryParameter("states[]", it.value)
+                }
+                is TypeList -> filter.state.filter { it.state }.forEach {
+                    builder.addQueryParameter("types[]", it.value)
+                }
+                is LanguageList -> filter.state.filter { it.state }.forEach {
+                    builder.addQueryParameter("languages[]", it.value)
+                }
+                is YearList -> filter.state.filter { it.state }.forEach {
+                    builder.addQueryParameter("years[]", it.value)
+                }
+                is GenreList -> filter.state.filter { it.state }.forEach {
+                    builder.addQueryParameter("categories[]", it.value)
+                }
+                else -> {}
             }
-        }
-        if (selectedGenreIds.isNotEmpty()) {
-            builder.setQueryParameter("categories", selectedGenreIds.joinToString(","))
         }
     }
 
