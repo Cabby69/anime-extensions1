@@ -458,7 +458,7 @@ abstract class HentaiSaturn :
         AnimeFilter.Group<CheckOption>(
             "Generi",
             listOf(
-                CheckOption("1", "3D"),
+                CheckOption("1", "3Dd"),
                 CheckOption("2", "Ahegao"),
                 CheckOption("3", "Anal"),
                 CheckOption("4", "BDSM"),
