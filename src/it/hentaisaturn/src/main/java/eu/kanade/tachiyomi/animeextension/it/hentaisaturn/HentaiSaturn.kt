@@ -11,7 +11,6 @@ import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.network.GET
-import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
 import keiyoushi.utils.ParsedAnimeHttpLegacySource
@@ -44,14 +43,14 @@ abstract class HentaiSaturn :
         val href = element.attr("href").trim()
         anime.setUrlWithoutDomain(href)
 
-        val titleText = element.selectFirst("h3.hs-card__title, .hs-top-row__title, .hs-rank-row__title")?.text()?.trim()
+        val titleText = element.selectFirst("h3.hs-card__title, h3.hs-rankrow__title, .hs-top-row__title")?.text()?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: element.selectFirst("img")?.attr("alt")?.trim()
                 ?.takeIf { it.isNotEmpty() }
             ?: element.ownText().trim()
         anime.title = formatTitle(titleText)
 
-        val imgEl = element.selectFirst("div.hs-card__media img, .hs-top-row__poster img, .hs-rank-row__poster img, img")
+        val imgEl = element.selectFirst("div.hs-card__media img, img.hs-rankrow__poster, .hs-top-row__poster img, img")
         val thumb = imgEl?.attr("src")?.trim()
             ?.takeIf { it.isNotEmpty() && !it.startsWith("data:") }
             ?: imgEl?.attr("data-src")?.trim()
@@ -75,7 +74,7 @@ abstract class HentaiSaturn :
 
     override fun popularAnimeRequest(page: Int): Request = GET("$baseUrl/toplist/week", headers)
 
-    override fun popularAnimeSelector(): String = "a.hs-top-row[href*=/hentai/], a.hs-rank-row[href*=/hentai/], a.hs-card[href*=/hentai/]"
+    override fun popularAnimeSelector(): String = "a.hs-rankrow[href*=/hentai/], a.hs-top-row[href*=/hentai/], a.hs-card[href*=/hentai/]"
 
     override fun popularAnimeFromElement(element: Element): SAnime = parseCardElement(element)
 
@@ -101,15 +100,6 @@ abstract class HentaiSaturn :
     override fun latestUpdatesNextPageSelector(): String = "a[rel=next], nav a[href*='/newest/'], a.hs-page[href*='/newest/'], ul.pagination a[href*='/newest/']"
 
     // --- RICERCA E FILTRO (/filter) ---
-
-    override suspend fun getSearchAnime(
-        page: Int,
-        query: String,
-        filters: AnimeFilterList,
-    ): AnimesPage {
-        val response = client.newCall(searchAnimeRequest(page, query, filters)).await()
-        return searchAnimeParse(response)
-    }
 
     override fun searchAnimeSelector(): String = "div.hs-grid a.hs-card[href*=/hentai/], a.hs-card[href*=/hentai/]"
 
