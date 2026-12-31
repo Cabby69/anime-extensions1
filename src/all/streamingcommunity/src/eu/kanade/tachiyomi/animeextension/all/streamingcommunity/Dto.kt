@@ -246,4 +246,5 @@ class HosterData(
     val playlistUrl: String,
     val fallbackUrl: String?,
     val warmUp: Boolean,
+    val referer: String? = null,
 )
