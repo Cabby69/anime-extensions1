@@ -163,12 +163,19 @@ abstract class StreamingCommunity :
                 .build()
 
             val response = client.get(searchUrl, apiHeaders)
-            val jsonFallback = runCatching { parseBrowsePage(response) }.getOrNull()
-            if (jsonFallback != null && jsonFallback.entries.isNotEmpty()) {
+            val bodyText = response.peekBody(Long.MAX_VALUE).string()
+            val jsonFallback = runCatching {
+                extractInertiaData(bodyText)?.parseAs<BrowseResponse>()?.props?.let { props ->
+                    props.cdn_url?.takeIf { it.isNotBlank() }?.let { listingCdn = cleanBaseUrl to "$it/images/" }
+                    val list = props.titles.map { it.toSAnime(imageCdn) }
+                    AnimesPage(list, browseHasNextPage(response, list.size))
+                }
+            }.getOrNull()
+            if (jsonFallback != null && jsonFallback.animes.isNotEmpty()) {
                 return jsonFallback
             }
 
-            val doc = client.get(searchUrl, apiHeaders).asJsoup()
+            val doc = org.jsoup.Jsoup.parse(bodyText, searchUrl.toString())
             return parseTileGrid(doc, "div.srch-page div.srch-grid a.tile-image")
         }
 
@@ -319,7 +326,8 @@ abstract class StreamingCommunity :
 
     // ============================== Episodes ==============================
 
-    override fun getEpisodeUrl(episode: SEpisode): String = if (episode.url.startsWith("http")) episode.url else "$siteUrl/watch/${episode.url}"
+    override fun getEpisodeUrl(episode: SEpisode): String =
+        if (episode.url.startsWith("http")) episode.url else "$siteUrl/watch/${episode.url}"
 
     private suspend fun episodeList(data: SingleShowResponse.SingleShowObject, showUrl: HttpUrl): List<SEpisode> {
         val episodeList = mutableListOf<SEpisode>()
@@ -402,20 +410,24 @@ abstract class StreamingCommunity :
         val allEpisodes = mutableListOf<SEpisode>()
         val seenUrls = HashSet<String>()
 
-        fun collectFromDoc(sourceDoc: Document) {
-            val cards = sourceDoc.select("div.tc-episodes a.tc-ep-card[href]")
+        fun collectFromDoc(sourceDoc: Document, fallbackSeason: Int = 1) {
+            val cards = sourceDoc.select(
+                "div.tc-episodes a.tc-ep-card[href], " +
+                    ".tc-ep-row a[href*='/watching'], " +
+                    "a.tc-ep-card[href]",
+            )
             for (card in cards) {
                 val href = card.attr("href").trim()
                 val fullUrl = showUrl.resolve(href)?.toString() ?: continue
                 if (!seenUrls.add(fullUrl)) continue
 
                 val parsed = fullUrl.toHttpUrlOrNull()
-                val seasonNum = parsed?.queryParameter("s")?.toIntOrNull() ?: 1
+                val seasonNum = parsed?.queryParameter("s")?.toIntOrNull() ?: fallbackSeason
                 val epNum = parsed?.queryParameter("e")?.toIntOrNull()
-                    ?: card.selectFirst("div.tc-ep-number")?.text()?.trim()?.toIntOrNull()
-                    ?: seenUrls.size
+                    ?: card.selectFirst("div.tc-ep-number, .ep-num, .num")?.text()?.trim()?.toIntOrNull()
+                    ?: (allEpisodes.size + 1)
 
-                val epTitle = card.selectFirst("div.tc-ep-titlerow")?.text()?.trim()
+                val epTitle = card.selectFirst("div.tc-ep-titlerow, .tc-ep-title, .ep-title")?.text()?.trim()
                     ?.takeIf { it.isNotBlank() && it != fallbackTitle }
 
                 allEpisodes.add(
@@ -426,13 +438,30 @@ abstract class StreamingCommunity :
                             "${intl["season"]} $seasonNum ${intl["episode"]} $epNum"
                         }
                         url = fullUrl
-                        episode_number = (seasonNum * 1000 + epNum).toFloat()
+                        episode_number = (seasonNum * 10000 + epNum).toFloat()
                     },
                 )
             }
         }
 
-        collectFromDoc(doc)
+        val initialSeason = doc.select("select.tc-season-native option[value]")
+            .indexOfFirst { it.hasAttr("selected") }
+            .takeIf { it >= 0 }
+            ?.plus(1)
+            ?: 1
+
+        collectFromDoc(doc, initialSeason)
+
+        val seasonCount = doc.select("select.tc-season-native option[value]").size
+        if (seasonCount > 1) {
+            for (seasonNumber in 1..seasonCount) {
+                val seasonUrl = showUrl.newBuilder().setQueryParameter("s", seasonNumber.toString()).build()
+                val seasonDoc = runCatching { client.get(seasonUrl, apiHeaders).asJsoup() }.getOrNull() ?: continue
+                collectFromDoc(seasonDoc, seasonNumber)
+            }
+        }
+
+        Log.d(TAG, "extractHtmlEpisodes: total=${allEpisodes.size}, seasons=$seasonCount")
 
         if (allEpisodes.isEmpty()) {
             val watchHref = doc.selectFirst("a.tc-play[href]")?.attr("href")?.trim()
@@ -448,18 +477,6 @@ abstract class StreamingCommunity :
                     episode_number = 1F
                 },
             )
-        }
-
-        val seasonValues = doc.select("select.tc-season-native option[value]")
-            .mapNotNull { it.attr("value").trim().takeIf { v -> v.isNotBlank() } }
-            .distinct()
-
-        if (seasonValues.size > 1) {
-            for (seasonVal in seasonValues) {
-                val seasonUrl = showUrl.newBuilder().setQueryParameter("s", seasonVal).build()
-                val seasonDoc = runCatching { client.get(seasonUrl, apiHeaders).asJsoup() }.getOrNull() ?: continue
-                collectFromDoc(seasonDoc)
-            }
         }
 
         return allEpisodes.sortedByDescending { it.episode_number }
@@ -616,15 +633,6 @@ abstract class StreamingCommunity :
         return AnimesPage(animeList, hasNextPage = false)
     }
 
-    private fun parseBrowsePage(response: Response): AnimesPage {
-        val animeList = parseBrowse(response)
-        return AnimesPage(animeList, browseHasNextPage(response, animeList.size))
-    }
-
-    private fun parseBrowse(response: Response): List<SAnime> = response.getData().parseAs<BrowseResponse>().props.also { props ->
-        props.cdn_url?.takeIf { it.isNotBlank() }?.let { listingCdn = cleanBaseUrl to "$it/images/" }
-    }.titles.map { it.toSAnime(imageCdn) }
-
     private fun browseHasNextPage(response: Response, size: Int): Boolean {
         val url = response.request.url
         return when {
@@ -640,13 +648,6 @@ abstract class StreamingCommunity :
         ?.attr("data-page")
         ?.replace("&quot;", "\"")
         ?.takeIf { it.isNotBlank() }
-
-    private fun Response.getData(): String = if (headers["content-type"]?.contains("application/json") == true) {
-        body.string()
-    } else {
-        val bodyText = body.string()
-        extractInertiaData(bodyText) ?: error("Failed to extract data-page")
-    }
 
     override fun List<Video>.sortVideos(): List<Video> {
         val quality = preferences.getString(PREF_QUALITY_KEY, PREF_QUALITY_DEFAULT)!!
