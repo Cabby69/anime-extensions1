@@ -156,39 +156,13 @@ abstract class StreamingCommunity :
         val qualityFilter = filters.firstInstanceOrNull<QualityFilter>()
         val ageFilter = filters.firstInstanceOrNull<AgeFilter>()
 
-        val httpUrlBuilder = siteUrl.toHttpUrl().newBuilder()
+        val httpUrlBuilder = cleanBaseUrl.toHttpUrl().newBuilder()
         httpUrlBuilder.apply {
-            addPathSegment("archive")
-            addQueryParameter("search", query)
-            if (sortFilter?.isDefault() == false) {
-                addQueryParameter(sortFilter.uri, sortFilter.toUriPart())
+            addPathSegment("search")
+            addQueryParameter("q", query)
+            if (page > 1) {
+                addQueryParameter("page", page.toString())
             }
-            if (yearFilter?.isDefault() == false) {
-                addQueryParameter(yearFilter.uri, yearFilter.toUriPart())
-            }
-            if (scoreFilter?.isDefault() == false) {
-                addQueryParameter(scoreFilter.uri, scoreFilter.toUriPart())
-            }
-            if (serviceFilter?.isDefault() == false) {
-                addQueryParameter(serviceFilter.uri, serviceFilter.toUriPart())
-            }
-            if (qualityFilter?.isDefault() == false) {
-                addQueryParameter(qualityFilter.uri, qualityFilter.toUriPart())
-            }
-            if (ageFilter?.isDefault() == false) {
-                addQueryParameter(ageFilter.uri, ageFilter.toUriPart())
-            }
-        }
-
-        genresFilter?.addToUri(httpUrlBuilder)
-
-        if (featuredFilter?.isDefault() == false) {
-            httpUrlBuilder.addQueryParameter(featuredFilter.uri, featuredFilter.toUriPart())
-        }
-
-        httpUrlBuilder.apply {
-            addQueryParameter("type", showType)
-            addQueryParameter("page", page.toString())
         }
 
         return parseBrowsePage(client.get(httpUrlBuilder.build(), apiHeaders))
@@ -196,7 +170,7 @@ abstract class StreamingCommunity :
 
     // =========================== Anime Details ============================
 
-    override fun getAnimeUrl(anime: SAnime): String = "$siteUrl/titles/${anime.url}"
+    override fun getAnimeUrl(anime: SAnime): String = "$cleanBaseUrl/titles/${anime.url}"
 
     override suspend fun fetchAnimeUpdate(
         anime: SAnime,

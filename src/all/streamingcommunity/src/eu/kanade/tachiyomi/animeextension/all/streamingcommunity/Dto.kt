@@ -17,8 +17,8 @@ data class BrowseResponse(
     data class BrowseObject(
         val titles: List<TitleObject> = emptyList(),
         val totalCount: Int? = null,
-        val scws_url: String? = null, // https://vixcloud.co
-        val cdn_url: String? = null, // https://cdn.streamingunity.day
+        val scws_url: String? = null,
+        val cdn_url: String? = null,
     )
 }
 
@@ -27,28 +27,17 @@ data class TitleObject(
     val id: Int,
     val slug: String,
     val name: String,
-    val images: List<ImageObject>,
+    val images: List<ImageObject> = emptyList(),
 ) {
     fun toSAnime(imageCdn: String) = SAnime.create().apply {
         title = name
         url = "$id-$slug"
-        thumbnail_url = images.firstOrNull {
-            it.type == "poster"
-        }?.let {
-            imageCdn + it.filename
-        } ?: images.firstOrNull {
-            it.type == "cover"
-        }?.let {
-            imageCdn + it.filename
-        } ?: images.firstOrNull {
-            it.type == "cover_mobile"
-        }?.let {
-            imageCdn + it.filename
-        } ?: images.firstOrNull {
-            it.type == "background"
-        }?.let {
-            imageCdn + it.filename
-        }
+        val baseCdn = imageCdn.trimEnd('/')
+        val pick = images.firstOrNull { it.type == "poster" }
+            ?: images.firstOrNull { it.type == "cover" }
+            ?: images.firstOrNull { it.type == "cover_mobile" }
+            ?: images.firstOrNull { it.type == "background" }
+        thumbnail_url = pick?.let { "$baseCdn/${it.filename.trimStart('/')}" }
     }
 }
 
@@ -56,7 +45,7 @@ data class TitleObject(
 data class ImageObject(
     val filename: String,
     val type: String, // poster, cover, background, logo, cover_mobile
-    val lang: String?, // "en", "it"
+    val lang: String? = null, // "en", "it"
 )
 
 @Suppress("PropertyName")
@@ -103,10 +92,10 @@ data class SingleShowResponse(
             data class SeasonObject(
                 val id: Int,
                 val number: Int,
-                val name: String?, // Most likely `null` all the time
-                val plot: String?, // Some has season plot
-                val release_date: String?, // "2025-01-01"
-                val episodes_count: Int,
+                val name: String? = null,
+                val plot: String? = null,
+                val release_date: String? = null,
+                val episodes_count: Int = 0,
             )
 
             @Serializable
@@ -117,9 +106,9 @@ data class SingleShowResponse(
             @Serializable
             data class TrailerObject(
                 @SerialName("name")
-                private val name: String?, // "Teaser Trailer"
-                val is_hd: Int, // 1
-                val youtube_id: String, // "0IqOJgtS5nw"
+                private val name: String? = null,
+                val is_hd: Int = 0,
+                val youtube_id: String,
             ) {
                 val displayName: String get() = name?.takeIf { it.isNotBlank() } ?: "Trailer"
             }
@@ -131,10 +120,10 @@ data class SingleShowResponse(
 
             @Serializable
             data class PreviewObject(
-                val video_id: Int, // 262817
-                val is_viewable: Int, // 1
-                val filename: String, // "preview-thunderbolts-1727430977.mp4"
-                val embed_url: String, // "https://vixcloud.co/embed/262817?token=321fd9c4f94fcd28b522d1f3ba2a8d77&expires=1752778149&canPlayFHD=1&canBypassAds=1&nogui=1&zf=25"
+                val video_id: Int,
+                val is_viewable: Int = 0,
+                val filename: String = "",
+                val embed_url: String,
             )
 
             @Serializable
@@ -147,20 +136,32 @@ data class SingleShowResponse(
 
                 val desc = StringBuilder().apply {
                     append(fancyScore)
-                    plot?.let { append("$it\n\n") }
+                    plot?.let { append("$it
+
+") }
                     append(intl["original_name"]).append(": $original_name")
-                    append("\n").append(intl["quality"]).append(": $quality")
+                    append("
+").append(intl["quality"]).append(": $quality")
                     runtime?.let { append(" - ").append(intl["run_time"]).append(": ${it}m") }
-                    release_date?.let { append("\n").append(intl["release_date"]).append(": $it") }
+                    release_date?.let { append("
+").append(intl["release_date"]).append(": $it") }
                     if (parsedStatus == SAnime.UNKNOWN) {
-                        append("\n").append(intl["status"]).append(": ${this@ShowObject.status}")
+                        append("
+").append(intl["status"]).append(": ${this@ShowObject.status}")
                     }
-                    age?.let { append("\n").append(intl["rating"]).append(": $it+") }
+                    age?.let { append("
+").append(intl["rating"]).append(": $it+") }
                     main_actors.joinToString { it.name }
-                        .let { if (it.isNotBlank()) append("\n\n").append(intl["cast"]).append(": $it\n") }
-                    imdb_id?.let { append("\n[IMDB](https://www.imdb.com/title/$it)") }
-                    tmdb_id?.let { append("\n[TMDB](https://www.themoviedb.org/$type/$it)") }
-                    trailers.forEach { append("\n[${it.displayName}](https://www.youtube.com/watch?v=${it.youtube_id})") }
+                        .let { if (it.isNotBlank()) append("
+
+").append(intl["cast"]).append(": $it
+") }
+                    imdb_id?.let { append("
+[IMDB](https://www.imdb.com/title/$it)") }
+                    tmdb_id?.let { append("
+[TMDB](https://www.themoviedb.org/$type/$it)") }
+                    trailers.forEach { append("
+[${it.displayName}](https://www.youtube.com/watch?v=${it.youtube_id})") }
                 }.toString()
 
                 description = desc
@@ -176,37 +177,38 @@ data class SingleShowResponse(
                         buildString {
                             append("★".repeat(it))
                             if (it < 5) append("☆".repeat(5 - it))
-                            append(" $score\n")
+                            append(" $score
+")
                         }
                     } ?: ""
         }
 
         @Serializable
         data class RelatedObject(
-            val name: String, // "genre", "related"
-            val label: String, // "Related", "Movies - Action", "Movies - Adventure"
-            val titles: List<TitleObject>,
+            val name: String,
+            val label: String,
+            val titles: List<TitleObject> = emptyList(),
         )
 
         @Serializable
         data class LoadedSeasonObject(
             val id: Int,
             val number: Int,
-            val name: String?, // Most likely `null` all the time
-            val plot: String?, // Some has season plot
-            val release_date: String?, // "2025-01-01"
-            val episodes: List<EpisodeObject>,
+            val name: String? = null,
+            val plot: String? = null,
+            val release_date: String? = null,
+            val episodes: List<EpisodeObject> = emptyList(),
         ) {
             @Serializable
             data class EpisodeObject(
                 val id: Int,
                 val number: Int,
                 val name: String,
-                val plot: String?,
-                val duration: Int?, // 55
-                val created_at: String?, // "2023-08-21T19:51:07.000000Z",
-                val updated_at: String?, // "2025-05-12T12:33:33.000000Z"
-                val images: List<ImageObject>,
+                val plot: String? = null,
+                val duration: Int? = null,
+                val created_at: String? = null,
+                val updated_at: String? = null,
+                val images: List<ImageObject> = emptyList(),
             )
         }
     }
@@ -218,7 +220,6 @@ class StreamServer(
     val name: String? = null,
     private val active: JsonPrimitive? = null,
 ) {
-    // `active` is not always a keyword - live pages emit the number 1 for the selected mirror.
     val isActive get() = active?.content == "true" || active?.content == "1"
 }
 
