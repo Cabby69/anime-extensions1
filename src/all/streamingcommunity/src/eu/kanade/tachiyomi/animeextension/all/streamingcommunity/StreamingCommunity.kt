@@ -4,12 +4,14 @@ import android.util.Log
 import androidx.preference.PreferenceScreen
 import aniyomi.lib.playlistutils.PlaylistUtils
 import eu.kanade.tachiyomi.animeextension.all.streamingcommunity.Filters.AgeFilter
+import eu.kanade.tachiyomi.animeextension.all.streamingcommunity.Filters.CountryFilter
 import eu.kanade.tachiyomi.animeextension.all.streamingcommunity.Filters.FeaturedFilter
 import eu.kanade.tachiyomi.animeextension.all.streamingcommunity.Filters.GenresFilter
 import eu.kanade.tachiyomi.animeextension.all.streamingcommunity.Filters.QualityFilter
 import eu.kanade.tachiyomi.animeextension.all.streamingcommunity.Filters.ScoreFilter
 import eu.kanade.tachiyomi.animeextension.all.streamingcommunity.Filters.ServiceFilter
 import eu.kanade.tachiyomi.animeextension.all.streamingcommunity.Filters.SortFilter
+import eu.kanade.tachiyomi.animeextension.all.streamingcommunity.Filters.ViewsFilter
 import eu.kanade.tachiyomi.animeextension.all.streamingcommunity.Filters.YearFilter
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
@@ -45,8 +47,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Response
+import org.jsoup.nodes.Document
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -62,6 +66,9 @@ abstract class StreamingCommunity :
             name.endsWith("(Tv)") -> "tv"
             else -> error("No show type in source name: $name")
         }
+
+    private val expectedKind
+        get() = if (showType == "tv") "series" else "movie"
 
     private val preferences by getPreferencesLazy()
 
@@ -102,7 +109,6 @@ abstract class StreamingCommunity :
 
     override val streamInterceptors: List<StreamInterceptor> = listOf(subtitleInterceptor)
 
-    // The custom URL setting holds the site's origin; its pages live under the language
     private val siteUrl get() = "$cleanBaseUrl/$lang"
 
     override val supportsLatest = true
@@ -126,12 +132,10 @@ abstract class StreamingCommunity :
 
     override suspend fun getPopularAnime(page: Int): AnimesPage {
         if (page > 1) return AnimesPage(emptyList(), false)
-        val doc = client.get("$cleanBaseUrl/", apiHeaders).asJsoup()
-        val popularSlider = doc.selectFirst("div#home > div.slider-title")
-        return parseHomeSlider(doc, popularSlider)
+        val doc = client.get("$cleanBaseUrl/archivio?sort=Momento", apiHeaders).asJsoup()
+        return parseTileGrid(doc, "div.archive-page div.arch-grid a.tile-image")
     }
 
-    // The CDN the latest listing named, with the domain it came from, so a domain change drops it
     private var listingCdn: Pair<String, String>? = null
 
     private val imageCdn: String
@@ -142,35 +146,93 @@ abstract class StreamingCommunity :
 
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
         if (page > 1) return AnimesPage(emptyList(), false)
-        val doc = client.get("$cleanBaseUrl/", apiHeaders).asJsoup()
-        val sliders = doc.select("div#home > div.slider-title")
-        val latestSlider = sliders.firstOrNull { it.selectFirst("span.cx-newbadge") != null }
-            ?: sliders.getOrNull(1)
-        return parseHomeSlider(doc, latestSlider)
+        val doc = client.get("$cleanBaseUrl/archivio", apiHeaders).asJsoup()
+        return parseTileGrid(doc, "div.archive-page div.arch-grid a.tile-image")
     }
 
     // =============================== Search ===============================
 
     override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
+        if (query.isNotBlank()) {
+            val searchUrl = cleanBaseUrl.toHttpUrl().newBuilder()
+                .addPathSegment("search")
+                .addQueryParameter("q", query.trim())
+                .apply {
+                    if (page > 1) addQueryParameter("page", page.toString())
+                }
+                .build()
+
+            val response = client.get(searchUrl, apiHeaders)
+            val jsonFallback = runCatching { parseBrowsePage(response) }.getOrNull()
+            if (jsonFallback != null && jsonFallback.entries.isNotEmpty()) {
+                return jsonFallback
+            }
+
+            val doc = client.get(searchUrl, apiHeaders).asJsoup()
+            return parseTileGrid(doc, "div.srch-page div.srch-grid a.tile-image")
+        }
+
         val genresFilter = filters.firstInstanceOrNull<GenresFilter>()
+        val countryFilter = filters.firstInstanceOrNull<CountryFilter>()
         val featuredFilter = filters.firstInstanceOrNull<FeaturedFilter>()
         val sortFilter = filters.firstInstanceOrNull<SortFilter>()
         val yearFilter = filters.firstInstanceOrNull<YearFilter>()
         val scoreFilter = filters.firstInstanceOrNull<ScoreFilter>()
+        val viewsFilter = filters.firstInstanceOrNull<ViewsFilter>()
         val serviceFilter = filters.firstInstanceOrNull<ServiceFilter>()
         val qualityFilter = filters.firstInstanceOrNull<QualityFilter>()
         val ageFilter = filters.firstInstanceOrNull<AgeFilter>()
 
-        val httpUrlBuilder = cleanBaseUrl.toHttpUrl().newBuilder()
-        httpUrlBuilder.apply {
-            addPathSegment("search")
-            addQueryParameter("q", query)
-            if (page > 1) {
-                addQueryParameter("page", page.toString())
-            }
-        }
+        val limit = 30
+        val offset = (page - 1).coerceAtLeast(0) * limit
+        val tipo = if (showType == "tv") "Serie TV" else "Film"
 
-        return parseBrowsePage(client.get(httpUrlBuilder.build(), apiHeaders))
+        val apiUrl = cleanBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegments("api/v1/web/archive")
+            .addQueryParameter("offset", offset.toString())
+            .addQueryParameter("limit", limit.toString())
+            .addQueryParameter("tipo", tipo)
+            .addQueryParameter("count", "1")
+            .apply {
+                val genres = genresFilter?.selectedCsv()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: featuredFilter?.toUriPart()?.takeIf { it.isNotBlank() }
+                genres?.let { addQueryParameter("genere", it) }
+
+                countryFilter?.selectedCsv()?.takeIf { it.isNotBlank() }?.let {
+                    addQueryParameter("paese", it)
+                }
+                yearFilter?.toUriPart()?.takeIf { it.isNotBlank() }?.let {
+                    addQueryParameter("anno", it)
+                }
+                scoreFilter?.toUriPart()?.takeIf { it.isNotBlank() }?.let {
+                    addQueryParameter("valutazione", it)
+                }
+                viewsFilter?.toUriPart()?.takeIf { it.isNotBlank() }?.let {
+                    addQueryParameter("views", it)
+                }
+                serviceFilter?.toUriPart()?.takeIf { it.isNotBlank() }?.let {
+                    addQueryParameter("servizio", it)
+                }
+                qualityFilter?.toUriPart()?.takeIf { it.isNotBlank() }?.let {
+                    addQueryParameter("qualita", it)
+                }
+                ageFilter?.toUriPart()?.takeIf { it.isNotBlank() }?.let {
+                    addQueryParameter("altro", it)
+                }
+                val sort = sortFilter?.toUriPart()?.takeIf { it.isNotBlank() } ?: "Data di aggiornamento"
+                addQueryParameter("sort", sort)
+            }
+            .build()
+
+        val archiveResponse = client.get(apiUrl, apiHeaders).parseAs<ArchiveResponse>()
+        val entries = archiveResponse.items
+            .filter { it.kind.isNullOrBlank() || it.kind.equals(expectedKind, ignoreCase = true) }
+            .map { it.toSAnime() }
+
+        val total = archiveResponse.count ?: Int.MAX_VALUE
+        val hasNextPage = (offset + archiveResponse.items.size) < total && archiveResponse.items.size == limit
+        return AnimesPage(entries, hasNextPage)
     }
 
     // =========================== Anime Details ============================
@@ -185,22 +247,58 @@ abstract class StreamingCommunity :
     ): SAnimeUpdate {
         if (!fetchDetails && !fetchEpisodes) return SAnimeUpdate(anime, episodes)
 
-        val response = client.get(getAnimeUrl(anime))
+        val response = client.get(getAnimeUrl(anime), apiHeaders)
         val showUrl = response.request.url
-        val data = response.getData().parseAs<SingleShowResponse>().props
+        val bodyText = response.peekBody(Long.MAX_VALUE).string()
+        val doc = org.jsoup.Jsoup.parse(bodyText, showUrl.toString())
 
-        return SAnimeUpdate(
-            anime = if (fetchDetails) {
-                val title = data.title ?: error("Anime details parsing error: title is null.")
-                title.toSAnimeUpdate(intl).apply {
+        val jsonData = runCatching {
+            extractInertiaData(bodyText)?.parseAs<SingleShowResponse>()?.props
+        }.getOrNull()
+
+        val updatedAnime = if (fetchDetails) {
+            val propsTitle = jsonData?.title
+            if (propsTitle != null) {
+                propsTitle.toSAnimeUpdate(intl).apply {
                     url = anime.url
-                    this.title = title.name
+                    this.title = propsTitle.name
                     thumbnail_url = anime.thumbnail_url
                 }
             } else {
-                anime
-            },
-            episodes = if (fetchEpisodes) episodeList(data, showUrl) else episodes,
+                SAnime.create().apply {
+                    url = anime.url
+                    title = doc.selectFirst("meta[property=og:title]")
+                        ?.attr("content")
+                        ?.substringBefore(" - ")
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: anime.title
+                    description = doc.selectFirst("p.tc-plot")?.text()?.trim()
+                        ?: doc.selectFirst("meta[property=og:description]")?.attr("content")?.trim()
+                    thumbnail_url = doc.selectFirst("meta[property=og:image]")
+                        ?.attr("content")
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: anime.thumbnail_url
+                }
+            }
+        } else {
+            anime
+        }
+
+        val updatedEpisodes = if (fetchEpisodes) {
+            if (jsonData?.title != null) {
+                episodeList(jsonData, showUrl)
+            } else {
+                extractHtmlEpisodes(doc, showUrl, updatedAnime.title)
+            }
+        } else {
+            episodes
+        }
+
+        return SAnimeUpdate(
+            anime = updatedAnime,
+            episodes = updatedEpisodes,
         )
     }
 
@@ -209,14 +307,19 @@ abstract class StreamingCommunity :
     override val relatedAnimeBySearch = true
 
     override suspend fun fetchRelatedAnime(anime: SAnime): List<Related> {
-        val sliders = client.get(getAnimeUrl(anime)).getData().parseAs<SingleShowResponse>().props.sliders
+        val sliders = runCatching {
+            val bodyText = client.get(getAnimeUrl(anime), apiHeaders).peekBody(Long.MAX_VALUE).string()
+            extractInertiaData(bodyText)?.parseAs<SingleShowResponse>()?.props?.sliders
+        }.getOrNull()
 
-        return sliders.orEmpty().map { slider -> Related(slider.label, slider.titles.map { it.toSAnime(imageCdn) }) }
+        return sliders.orEmpty().map { slider ->
+            Related(slider.label, slider.titles.map { it.toSAnime(imageCdn) })
+        }
     }
 
     // ============================== Episodes ==============================
 
-    override fun getEpisodeUrl(episode: SEpisode): String = if (episode.url.startsWith("https://")) episode.url else "$siteUrl/watch/${episode.url}"
+    override fun getEpisodeUrl(episode: SEpisode): String = if (episode.url.startsWith("http")) episode.url else "$siteUrl/watch/${episode.url}"
 
     private suspend fun episodeList(data: SingleShowResponse.SingleShowObject, showUrl: HttpUrl): List<SEpisode> {
         val episodeList = mutableListOf<SEpisode>()
@@ -245,11 +348,13 @@ abstract class StreamingCommunity :
                         val episodes = if (season.id == data.loadedSeason.id) {
                             data.loadedSeason.episodes
                         } else {
-                            client.get("$showUrl/season-${season.number}", apiHeaders)
-                                .getData()
-                                .parseAs<SingleShowResponse>()
-                                .props.loadedSeason?.episodes
-                                ?: emptyList()
+                            runCatching {
+                                val seasonBody = client.get("$showUrl/season-${season.number}", apiHeaders)
+                                    .peekBody(Long.MAX_VALUE).string()
+                                extractInertiaData(seasonBody)
+                                    ?.parseAs<SingleShowResponse>()
+                                    ?.props?.loadedSeason?.episodes
+                            }.getOrNull().orEmpty()
                         }
                         Pair(season, episodes)
                     }
@@ -289,12 +394,93 @@ abstract class StreamingCommunity :
         } ?: episodes
     }
 
+    private suspend fun extractHtmlEpisodes(
+        doc: Document,
+        showUrl: HttpUrl,
+        fallbackTitle: String,
+    ): List<SEpisode> {
+        val allEpisodes = mutableListOf<SEpisode>()
+        val seenUrls = HashSet<String>()
+
+        fun collectFromDoc(sourceDoc: Document) {
+            val cards = sourceDoc.select("div.tc-episodes a.tc-ep-card[href]")
+            for (card in cards) {
+                val href = card.attr("href").trim()
+                val fullUrl = showUrl.resolve(href)?.toString() ?: continue
+                if (!seenUrls.add(fullUrl)) continue
+
+                val parsed = fullUrl.toHttpUrlOrNull()
+                val seasonNum = parsed?.queryParameter("s")?.toIntOrNull() ?: 1
+                val epNum = parsed?.queryParameter("e")?.toIntOrNull()
+                    ?: card.selectFirst("div.tc-ep-number")?.text()?.trim()?.toIntOrNull()
+                    ?: seenUrls.size
+
+                val epTitle = card.selectFirst("div.tc-ep-titlerow")?.text()?.trim()
+                    ?.takeIf { it.isNotBlank() && it != fallbackTitle }
+
+                allEpisodes.add(
+                    SEpisode.create().apply {
+                        name = if (epTitle != null) {
+                            "${intl["season"]} $seasonNum ${intl["episode"]} $epNum - $epTitle"
+                        } else {
+                            "${intl["season"]} $seasonNum ${intl["episode"]} $epNum"
+                        }
+                        url = fullUrl
+                        episode_number = (seasonNum * 1000 + epNum).toFloat()
+                    },
+                )
+            }
+        }
+
+        collectFromDoc(doc)
+
+        if (allEpisodes.isEmpty()) {
+            val watchHref = doc.selectFirst("a.tc-play[href]")?.attr("href")?.trim()
+            val watchUrl = if (!watchHref.isNullOrBlank()) {
+                showUrl.resolve(watchHref)?.toString() ?: "$showUrl/watching"
+            } else {
+                "$showUrl/watching"
+            }
+            return listOf(
+                SEpisode.create().apply {
+                    name = if (showType == "movie") "Film" else "Episodio 1"
+                    url = watchUrl
+                    episode_number = 1F
+                },
+            )
+        }
+
+        val seasonValues = doc.select("select.tc-season-native option[value]")
+            .mapNotNull { it.attr("value").trim().takeIf { v -> v.isNotBlank() } }
+            .distinct()
+
+        if (seasonValues.size > 1) {
+            for (seasonVal in seasonValues) {
+                val seasonUrl = showUrl.newBuilder().setQueryParameter("s", seasonVal).build()
+                val seasonDoc = runCatching { client.get(seasonUrl, apiHeaders).asJsoup() }.getOrNull() ?: continue
+                collectFromDoc(seasonDoc)
+            }
+        }
+
+        return allEpisodes.sortedByDescending { it.episode_number }
+    }
+
     // ============================ Video Links =============================
 
     override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
         val url = episode.url
-        val iframeUrl = if (url.startsWith("https://")) {
-            url
+        val iframeUrl = if (url.contains("/watching") || url.startsWith("https://")) {
+            if (url.contains("/watching")) {
+                val watchDoc = client.get(url, apiHeaders).asJsoup()
+                watchDoc.selectFirst("iframe[src]")?.attr("abs:src")?.trim()
+                    ?: Regex("""https?://[^\s"'<>]+(?:vixcloud|embed|iframe)[^\s"'<>]*""")
+                        .find(watchDoc.select("script").joinToString("\n") { it.data() })
+                        ?.value
+                        ?.replace("\\/", "/")
+                    ?: error("Failed to extract iframe from watching page")
+            } else {
+                url
+            }
         } else {
             client.get("$siteUrl/iframe/$url").use {
                 it.asJsoup()
@@ -308,7 +494,7 @@ abstract class StreamingCommunity :
     private suspend fun vixCloudHosters(iframeUrl: String): List<Hoster> {
         val iframeHeaders = headers.newBuilder()
             .add("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-            .add("Referer", "$siteUrl/")
+            .add("Referer", "$cleanBaseUrl/")
             .build()
 
         val iframe = client.get(iframeUrl, iframeHeaders).asJsoup()
@@ -399,15 +585,14 @@ abstract class StreamingCommunity :
 
     // ============================= Utilities ==============================
 
-    private fun parseHomeSlider(doc: org.jsoup.nodes.Document, sliderRoot: org.jsoup.nodes.Element?): AnimesPage {
-        val expectedKind = if (showType == "tv") "series" else "movie"
-        val tiles = sliderRoot?.select("div.slider-content a.tile-image")
-            ?: doc.select("div#home div.slider-content a.tile-image")
+    private fun parseTileGrid(doc: Document, selector: String): AnimesPage {
+        val targetKind = expectedKind
+        val tiles = doc.select(selector).ifEmpty { doc.select("a.tile-image") }
 
         val seen = HashSet<String>()
         val animeList = tiles.mapNotNull { el ->
             val kind = el.attr("data-kind").lowercase(Locale.ROOT)
-            if (kind.isNotBlank() && kind != expectedKind) return@mapNotNull null
+            if (kind.isNotBlank() && kind != targetKind) return@mapNotNull null
 
             val slug = el.attr("href").trim().substringAfter("/titles/", "").trim('/')
             if (slug.isBlank() || !seen.add(slug)) return@mapNotNull null
@@ -450,13 +635,17 @@ abstract class StreamingCommunity :
         }
     }
 
+    private fun extractInertiaData(body: String): String? = org.jsoup.Jsoup.parse(body)
+        .selectFirst("div#app[data-page]")
+        ?.attr("data-page")
+        ?.replace("&quot;", "\"")
+        ?.takeIf { it.isNotBlank() }
+
     private fun Response.getData(): String = if (headers["content-type"]?.contains("application/json") == true) {
         body.string()
     } else {
-        asJsoup().selectFirst("div#app[data-page]")
-            ?.attr("data-page")
-            ?.replace("&quot;", "\"")
-            ?: error("Failed to extract data-page")
+        val bodyText = body.string()
+        extractInertiaData(bodyText) ?: error("Failed to extract data-page")
     }
 
     override fun List<Video>.sortVideos(): List<Video> {
@@ -534,9 +723,11 @@ abstract class StreamingCommunity :
 
     override fun getFilterList(): AnimeFilterList = AnimeFilterList(
         GenresFilter(intl),
+        CountryFilter(intl),
         SortFilter(intl),
         ScoreFilter(intl),
         YearFilter(intl),
+        ViewsFilter(),
         ServiceFilter(intl),
         QualityFilter(intl),
         AgeFilter(intl),

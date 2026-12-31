@@ -7,6 +7,37 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.math.roundToInt
 
+@Serializable
+data class ArchiveResponse(
+    val ok: Boolean = true,
+    val items: List<ArchiveItem> = emptyList(),
+    val count: Int? = null,
+)
+
+@Serializable
+data class ArchiveItem(
+    val id: Int,
+    val slug: String,
+    val title: String,
+    val posterUrl: String? = null,
+    val tileUrl: String? = null,
+    val backdropUrl: String? = null,
+    val year: Int? = null,
+    val durationMin: Int? = null,
+    val rating: String? = null,
+    val genres: List<String> = emptyList(),
+    val kind: String? = null,
+    val plot: String? = null,
+) {
+    fun toSAnime(): SAnime = SAnime.create().apply {
+        title = this@ArchiveItem.title
+        url = "$id-$slug-streaming"
+        thumbnail_url = (tileUrl ?: posterUrl ?: backdropUrl)?.takeIf { it.isNotBlank() }
+        genre = genres.joinToString(", ").takeIf { it.isNotBlank() }
+        description = plot?.trim()?.takeIf { it.isNotBlank() }
+    }
+}
+
 @Suppress("PropertyName")
 @Serializable
 data class BrowseResponse(
