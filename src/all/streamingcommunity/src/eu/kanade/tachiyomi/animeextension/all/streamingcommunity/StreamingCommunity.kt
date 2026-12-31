@@ -126,6 +126,17 @@ abstract class StreamingCommunity :
             .add("Referer", "$cleanBaseUrl/")
             .build()
 
+    private fun playerHeaders(refererUrl: String): Headers {
+        val parsed = refererUrl.toHttpUrlOrNull()
+        val origin = parsed?.let { "${it.scheme}://${it.host}" } ?: DEFAULT_PLAYER_ORIGIN
+        val normalizedReferer = if (refererUrl.endsWith("/")) refererUrl else "$origin/"
+        return headers.newBuilder()
+            .set("Accept", "*/*")
+            .set("Origin", origin)
+            .set("Referer", normalizedReferer)
+            .build()
+    }
+
     private val playlistUtils by lazy { PlaylistUtils(client, headers) }
 
     // ============================== Popular ===============================
@@ -486,20 +497,53 @@ abstract class StreamingCommunity :
 
     override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
         val url = episode.url
+
+        if (url.contains(".m3u8")) {
+            return listOf(
+                Hoster(
+                    hosterUrl = url,
+                    hosterName = "vidxgo HLS",
+                    internalData = HosterData(
+                        playlistUrl = url,
+                        fallbackUrl = null,
+                        warmUp = true,
+                        referer = DEFAULT_PLAYER_REFERER,
+                    ).toJsonString(),
+                ),
+            )
+        }
+
         val iframeUrl = if (url.contains("/watching") || url.startsWith("https://")) {
             if (url.contains("/watching")) {
-                val watchDoc = client.get(url, apiHeaders).asJsoup()
+                val watchResponse = client.get(url, headers)
+                val bodyText = watchResponse.peekBody(Long.MAX_VALUE).string()
+                val unescaped = bodyText.replace("\\/", "/")
+                val watchDoc = org.jsoup.Jsoup.parse(bodyText, url)
+
+                val directMaster = MASTER_M3U8_REGEX.find(unescaped)?.value
+                if (directMaster != null) {
+                    return listOf(
+                        Hoster(
+                            hosterUrl = directMaster,
+                            hosterName = "vidxgo HLS",
+                            internalData = HosterData(
+                                playlistUrl = directMaster,
+                                fallbackUrl = null,
+                                warmUp = true,
+                                referer = DEFAULT_PLAYER_REFERER,
+                            ).toJsonString(),
+                        ),
+                    )
+                }
+
                 watchDoc.selectFirst("iframe[src]")?.attr("abs:src")?.trim()
-                    ?: Regex("""https?://[^\s"'<>]+(?:vixcloud|embed|iframe)[^\s"'<>]*""")
-                        .find(watchDoc.select("script").joinToString("\n") { it.data() })
-                        ?.value
-                        ?.replace("\\/", "/")
+                    ?: PLAYER_URL_REGEX.find(unescaped)?.value
                     ?: error("Failed to extract iframe from watching page")
             } else {
                 url
             }
         } else {
-            client.get("$siteUrl/iframe/$url").use {
+            client.get("$siteUrl/iframe/$url", headers).use {
                 it.asJsoup()
                     .selectFirst("iframe[src]")?.attr("abs:src")
                     ?: error("Failed to extract iframe")
@@ -509,12 +553,14 @@ abstract class StreamingCommunity :
     }
 
     private suspend fun vixCloudHosters(iframeUrl: String): List<Hoster> {
-        val iframeHeaders = headers.newBuilder()
-            .add("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-            .add("Referer", "$cleanBaseUrl/")
+        val iframeHeaders = playerHeaders(iframeUrl).newBuilder()
+            .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
             .build()
 
-        val iframe = client.get(iframeUrl, iframeHeaders).asJsoup()
+        val iframeResponse = client.get(iframeUrl, iframeHeaders)
+        val effectiveReferer = iframeResponse.request.url.toString()
+        val iframe = iframeResponse.asJsoup()
+
         val script = iframe.selectFirst("script:containsData(masterPlaylist)")?.data()
             ?: run {
                 Log.w(TAG, "masterPlaylist not found at ${iframe.location()} (title='${iframe.title()}')")
@@ -545,18 +591,37 @@ abstract class StreamingCommunity :
             Hoster(
                 hosterUrl = serverPlaylistUrl,
                 hosterName = server.name ?: "Server ${index + 1}",
-                internalData = HosterData(serverPlaylistUrl, masterPlUrl, warmUp = index == 0).toJsonString(),
+                internalData = HosterData(
+                    playlistUrl = serverPlaylistUrl,
+                    fallbackUrl = masterPlUrl,
+                    warmUp = index == 0,
+                    referer = effectiveReferer,
+                ).toJsonString(),
             )
         }.ifEmpty {
-            listOf(Hoster(hosterUrl = masterPlUrl, hosterName = "VixCloud", internalData = HosterData(masterPlUrl, null, warmUp = true).toJsonString()))
+            listOf(
+                Hoster(
+                    hosterUrl = masterPlUrl,
+                    hosterName = "VixCloud",
+                    internalData = HosterData(
+                        playlistUrl = masterPlUrl,
+                        fallbackUrl = null,
+                        warmUp = true,
+                        referer = effectiveReferer,
+                    ).toJsonString(),
+                ),
+            )
         }
     }
 
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> {
         val data = hoster.internalData.parseAs<HosterData>()
+        val streamHeaders = playerHeaders(data.referer ?: DEFAULT_PLAYER_REFERER)
+        val hlsExtractor = PlaylistUtils(client, streamHeaders)
+
         val videos = withContext(Dispatchers.IO) {
             val mirrorVideos = try {
-                playlistUtils.extractFromHls(playlistUrl = data.playlistUrl)
+                hlsExtractor.extractFromHls(playlistUrl = data.playlistUrl)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -566,21 +631,21 @@ abstract class StreamingCommunity :
             mirrorVideos.ifEmpty {
                 ensureActive()
                 data.fallbackUrl?.takeIf { it != data.playlistUrl }
-                    ?.let { playlistUtils.extractFromHls(playlistUrl = it) }
+                    ?.let { hlsExtractor.extractFromHls(playlistUrl = it) }
                     .orEmpty()
             }
         }
-        return videos.dedupeTracks(data.warmUp)
+        return videos.dedupeTracks(data.warmUp, streamHeaders)
     }
 
-    private fun List<Video>.dedupeTracks(warmUp: Boolean): List<Video> {
+    private fun List<Video>.dedupeTracks(warmUp: Boolean, streamHeaders: Headers): List<Video> {
         val videos = map { video ->
             Video(
                 videoUrl = video.videoUrl,
                 videoTitle = video.videoTitle,
                 resolution = video.resolution,
                 bitrate = video.bitrate,
-                headers = video.headers ?: headers,
+                headers = video.headers ?: streamHeaders,
                 preferred = video.preferred,
                 subtitleTracks = video.subtitleTracks.distinctBy(Track::url),
                 audioTracks = video.audioTracks.distinctBy(Track::url),
@@ -593,7 +658,7 @@ abstract class StreamingCommunity :
             )
         }
         if (warmUp) {
-            videos.firstOrNull()?.let { subtitleInterceptor.warmUp(client, it.subtitleTracks, it.headers ?: headers) }
+            videos.firstOrNull()?.let { subtitleInterceptor.warmUp(client, it.subtitleTracks, it.headers ?: streamHeaders) }
         }
         return videos
     }
@@ -662,6 +727,8 @@ abstract class StreamingCommunity :
 
     companion object {
         private const val TAG = "StreamingCommunity"
+        private const val DEFAULT_PLAYER_ORIGIN = "https://v.vidxgo.co"
+        private const val DEFAULT_PLAYER_REFERER = "https://v.vidxgo.co/"
         private const val PAGE_SIZE = 60
         private const val MAX_ARCHIVE_PAGES = 20
 
@@ -672,6 +739,8 @@ abstract class StreamingCommunity :
         private val STREAMS_REGEX = Regex("""window\.streams\s*=\s*(\[.*?\}\s*\])""", RegexOption.DOT_MATCHES_ALL)
         private val CAN_PLAY_FHD_REGEX = Regex("""window\.canPlayFHD\s*=\s*(\w+)""")
         private val QUALITY_REGEX = Regex("""(\d+)p""")
+        private val MASTER_M3U8_REGEX = Regex("""https?://[^\s"'<>]+/master\.m3u8[^\s"'<>]*""")
+        private val PLAYER_URL_REGEX = Regex("""https?://[^\s"'<>]+(?:vidxgo|vixcloud|embed|iframe)[^\s"'<>]*""")
 
         private const val PREF_QUALITY_KEY = "preferred_quality"
         private val PREF_QUALITY_ENTRIES = listOf("1080p", "720p", "480p", "360p")
