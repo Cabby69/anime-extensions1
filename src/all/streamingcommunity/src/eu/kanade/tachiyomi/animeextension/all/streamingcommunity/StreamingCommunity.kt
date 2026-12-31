@@ -337,8 +337,7 @@ abstract class StreamingCommunity :
 
     // ============================== Episodes ==============================
 
-    override fun getEpisodeUrl(episode: SEpisode): String =
-        if (episode.url.startsWith("http")) episode.url else "$siteUrl/watch/${episode.url}"
+    override fun getEpisodeUrl(episode: SEpisode): String = if (episode.url.startsWith("http")) episode.url else "$siteUrl/watch/${episode.url}"
 
     private suspend fun episodeList(data: SingleShowResponse.SingleShowObject, showUrl: HttpUrl): List<SEpisode> {
         val episodeList = mutableListOf<SEpisode>()
