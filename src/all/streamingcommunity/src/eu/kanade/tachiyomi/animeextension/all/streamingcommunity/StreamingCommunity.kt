@@ -125,12 +125,10 @@ abstract class StreamingCommunity :
     // ============================== Popular ===============================
 
     override suspend fun getPopularAnime(page: Int): AnimesPage {
-        val url = when (page) {
-            1 -> "$siteUrl/browse/top10?type=$showType"
-            2 -> "$siteUrl/browse/trending?type=$showType"
-            else -> "$siteUrl/archive?type=$showType&sort=views&page=${page - 2}"
-        }
-        return parseBrowsePage(client.get(url, apiHeaders))
+        if (page > 1) return AnimesPage(emptyList(), false)
+        val doc = client.get("$cleanBaseUrl/", apiHeaders).asJsoup()
+        val popularSlider = doc.selectFirst("div#home > div.slider-title")
+        return parseHomeSlider(doc, popularSlider)
     }
 
     // The CDN the latest listing named, with the domain it came from, so a domain change drops it
@@ -142,7 +140,14 @@ abstract class StreamingCommunity :
 
     // =============================== Latest ===============================
 
-    override suspend fun getLatestUpdates(page: Int): AnimesPage = parseBrowsePage(client.get("$siteUrl/browse/latest?type=$showType&page=$page", apiHeaders))
+    override suspend fun getLatestUpdates(page: Int): AnimesPage {
+        if (page > 1) return AnimesPage(emptyList(), false)
+        val doc = client.get("$cleanBaseUrl/", apiHeaders).asJsoup()
+        val sliders = doc.select("div#home > div.slider-title")
+        val latestSlider = sliders.firstOrNull { it.selectFirst("span.cx-newbadge") != null }
+            ?: sliders.getOrNull(1)
+        return parseHomeSlider(doc, latestSlider)
+    }
 
     // =============================== Search ===============================
 
@@ -393,6 +398,38 @@ abstract class StreamingCommunity :
     private fun buildMasterPlaylistUrl(base: String, token: String, expires: String, canPlayFhd: Boolean) = base + (if ('?' in base) '&' else '?') + (if (canPlayFhd) "h=1&" else "") + "token=$token&expires=$expires&lang=$lang"
 
     // ============================= Utilities ==============================
+
+    private fun parseHomeSlider(doc: org.jsoup.nodes.Document, sliderRoot: org.jsoup.nodes.Element?): AnimesPage {
+        val expectedKind = if (showType == "tv") "series" else "movie"
+        val tiles = sliderRoot?.select("div.slider-content a.tile-image")
+            ?: doc.select("div#home div.slider-content a.tile-image")
+
+        val seen = HashSet<String>()
+        val animeList = tiles.mapNotNull { el ->
+            val kind = el.attr("data-kind").lowercase(Locale.ROOT)
+            if (kind.isNotBlank() && kind != expectedKind) return@mapNotNull null
+
+            val slug = el.attr("href").trim().substringAfter("/titles/", "").trim('/')
+            if (slug.isBlank() || !seen.add(slug)) return@mapNotNull null
+
+            val titleText = el.attr("data-title").ifBlank { el.attr("alt") }.trim()
+            if (titleText.isBlank()) return@mapNotNull null
+
+            val preview = el.attr("data-preview").ifBlank {
+                el.selectFirst("img.img-desktop")?.attr("src")
+                    ?: el.selectFirst("img")?.attr("src")
+                    ?: ""
+            }.trim()
+
+            SAnime.create().apply {
+                title = titleText
+                url = slug
+                if (preview.isNotBlank()) thumbnail_url = preview
+            }
+        }
+
+        return AnimesPage(animeList, hasNextPage = false)
+    }
 
     private fun parseBrowsePage(response: Response): AnimesPage {
         val animeList = parseBrowse(response)
