@@ -5,14 +5,14 @@ plugins {
 }
 
 yuzono {
-    name = "StreamingCommunity"
-    versionCode = 28
+    name = "StreamComSim"
+    versionCode = 29
     contentWarning = ContentWarning.SAFE
     libVersion = "16"
 
     // The published IDs, so a renamed source keeps users' libraries
     source {
-        name = "StreamingUnity (Movie)"
+        name = "StreamComSim (Movie)"
         lang = "en"
         id = 665657603807796138L
         baseUrl {
@@ -20,7 +20,7 @@ yuzono {
         }
     }
     source {
-        name = "StreamingUnity (Movie)"
+        name = "StreamComSim (Movie)"
         lang = "it"
         id = 502708102217708509L
         baseUrl {
@@ -28,7 +28,7 @@ yuzono {
         }
     }
     source {
-        name = "StreamingUnity (Tv)"
+        name = "StreamComSim (Tv)"
         lang = "en"
         id = 349088835984594821L
         baseUrl {
@@ -36,7 +36,7 @@ yuzono {
         }
     }
     source {
-        name = "StreamingUnity (Tv)"
+        name = "StreamComSim (Tv)"
         lang = "it"
         id = 7246470104959245892L
         baseUrl {

@@ -136,32 +136,20 @@ data class SingleShowResponse(
 
                 val desc = StringBuilder().apply {
                     append(fancyScore)
-                    plot?.let { append("$it
-
-") }
+                    plot?.let { append("$it\n\n") }
                     append(intl["original_name"]).append(": $original_name")
-                    append("
-").append(intl["quality"]).append(": $quality")
+                    append("\n").append(intl["quality"]).append(": $quality")
                     runtime?.let { append(" - ").append(intl["run_time"]).append(": ${it}m") }
-                    release_date?.let { append("
-").append(intl["release_date"]).append(": $it") }
+                    release_date?.let { append("\n").append(intl["release_date"]).append(": $it") }
                     if (parsedStatus == SAnime.UNKNOWN) {
-                        append("
-").append(intl["status"]).append(": ${this@ShowObject.status}")
+                        append("\n").append(intl["status"]).append(": ${this@ShowObject.status}")
                     }
-                    age?.let { append("
-").append(intl["rating"]).append(": $it+") }
+                    age?.let { append("\n").append(intl["rating"]).append(": $it+") }
                     main_actors.joinToString { it.name }
-                        .let { if (it.isNotBlank()) append("
-
-").append(intl["cast"]).append(": $it
-") }
-                    imdb_id?.let { append("
-[IMDB](https://www.imdb.com/title/$it)") }
-                    tmdb_id?.let { append("
-[TMDB](https://www.themoviedb.org/$type/$it)") }
-                    trailers.forEach { append("
-[${it.displayName}](https://www.youtube.com/watch?v=${it.youtube_id})") }
+                        .let { if (it.isNotBlank()) append("\n\n").append(intl["cast"]).append(": $it\n") }
+                    imdb_id?.let { append("\n[IMDB](https://www.imdb.com/title/$it)") }
+                    tmdb_id?.let { append("\n[TMDB](https://www.themoviedb.org/$type/$it)") }
+                    trailers.forEach { append("\n[${it.displayName}](https://www.youtube.com/watch?v=${it.youtube_id})") }
                 }.toString()
 
                 description = desc
@@ -177,8 +165,7 @@ data class SingleShowResponse(
                         buildString {
                             append("★".repeat(it))
                             if (it < 5) append("☆".repeat(5 - it))
-                            append(" $score
-")
+                            append(" $score\n")
                         }
                     } ?: ""
         }
